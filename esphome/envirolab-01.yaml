@@ -11,6 +11,7 @@ esp32:
 packages:
   common: !include packages/common.yaml
   indicator: !include packages/status-led.yaml
+  gesture: !include packages/gesture.yaml
   relay_1: !include
     file: packages/relay.yaml
     vars:

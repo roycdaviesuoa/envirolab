@@ -166,3 +166,15 @@ The [Gravity DFR0605](https://wiki.dfrobot.com/dfr0605/) on GPIO6 uses a single 
 | Amber | Starting, missing relay state or no portal update for four seconds |
 
 The light is an activity indicator. It cannot confirm physical contact position.
+
+## Temporary gesture input
+
+Envirolab 01 uses the GPIO9 / GPIO10 connector as a receive-only serial input for the [Gravity Gesture & Touch sensor](https://wiki.dfrobot.com/sen0285/). The test build listens at 9600 8N1 on both pins. Valid messages were observed on GPIO9. The [frame decoder](esphome/packages/gesture.h) checks the header, event code, complement and trailer against the [DFRobot protocol](https://github.com/DFRobot/DFRobot_Gesture_Touch).
+
+- **Gesture or touch** stays ON for half a second after each valid message.
+- **Received gesture and touch events** reports the number of valid messages each second. A movement can generate multiple messages. Zero indicates no messages received and cannot distinguish inactivity from a disconnected sensor.
+- Choose **Average every** in Step settings to record the mean event rate over longer intervals. A rule can use the live rate, for example above 0 events/s on an unloaded bench.
+
+This signal does not measure oxygen. Remove the gesture package and disconnect the serial sensor before reusing these pins for an I²C device. Verify the new device, wiring, units and calibration independently. Existing sensor rules require their original channel and units.
+
+Run the decoder check with `g++ -std=c++17 tests/gesture.cpp -o .venv/test-gesture && .venv/test-gesture`.

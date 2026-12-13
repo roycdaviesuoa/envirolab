@@ -1,0 +1,59 @@
+# Receive only. The Gravity connector is being used for UART, not I2C.
+esphome:
+  includes:
+    - packages/gesture.h
+
+uart:
+  - id: receive_d
+    rx_pin: GPIO9
+    baud_rate: 9600
+  - id: receive_c
+    rx_pin: GPIO10
+    baud_rate: 9600
+
+globals:
+  - id: frame_count
+    type: int
+    initial_value: '0'
+
+binary_sensor:
+  - platform: template
+    name: Gesture or touch
+    id: gesture_detected
+
+sensor:
+  - platform: template
+    name: Received gesture and touch events
+    unit_of_measurement: events/s
+    accuracy_decimals: 0
+    update_interval: 1s
+    force_update: true
+    lambda: |-
+      const int n = id(frame_count);
+      id(frame_count) = 0;
+      return n;
+
+interval:
+  - interval: 25ms
+    then:
+      - lambda: |-
+          static GestureReader readers[2];
+          static bool seen = false;
+          static uint32_t last = 0;
+          auto listen = [&](auto *port, int index, int pin) {
+            uint8_t byte;
+            for (int i = 0; i < 64 && port->available() && port->read_byte(&byte); ++i) {
+              const auto code = readers[index].feed(byte);
+              if (!code) continue;
+              ++id(frame_count);
+              last = millis();
+              seen = true;
+              ESP_LOGI("gesture", "GPIO%d event 0x%02x", pin, code);
+            }
+          };
+          listen(id(receive_d), 0, 9);
+          listen(id(receive_c), 1, 10);
+          const bool active = seen && millis() - last < 500;
+          if (!active) seen = false;
+          if (!id(gesture_detected).has_state() || active != id(gesture_detected).state)
+            id(gesture_detected).publish_state(active);
