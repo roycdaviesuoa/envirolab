@@ -5,10 +5,10 @@ esphome:
 
 uart:
   - id: receive_d
-    rx_pin: GPIO9
+    rx_pin: ${gesture_d}
     baud_rate: 9600
   - id: receive_c
-    rx_pin: GPIO10
+    rx_pin: ${gesture_c}
     baud_rate: 9600
 
 globals:
@@ -71,8 +71,8 @@ interval:
               ESP_LOGI("gesture", "GPIO%d event 0x%02x", pin, code);
             }
           };
-          listen(id(receive_d), 0, 9);
-          listen(id(receive_c), 1, 10);
+          listen(id(receive_d), 0, ${gesture_d_num});
+          listen(id(receive_c), 1, ${gesture_c_num});
           const bool active = seen && millis() - last < 500;
           if (!active) seen = false;
           if (!id(gesture_detected).has_state() || active != id(gesture_detected).state)

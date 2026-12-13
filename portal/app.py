@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictBool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from portal import archive
+from portal import archive, devices
 from portal import workspaces as work
 from portal.sampling import Windows
 from portal.tracks import history
@@ -112,6 +112,8 @@ class Node:
     def __init__(self, cfg, secret):
         self.cfg = cfg
         self.secret = secret
+        self.serial = None
+        self.indicator = None
         self.name = cfg["name"]
         self.client = None
         self.channels = {}
@@ -297,6 +299,13 @@ class Node:
 
             try:
                 await client.connect(on_stop=stopped, login=True, log_errors=False)
+                info = await client.device_info()
+                self.serial = info.mac_address.upper()
+                if (info.project_name == "envirolab.bench" or "revision" in self.cfg) and (
+                    info.project_name != "envirolab.bench"
+                    or info.project_version != self.cfg.get("revision")
+                ):
+                    raise ValueError("Installed settings changed. Verify the controller in Admin.")
                 entities, services = await client.list_entities_services()
                 indicator = next(
                     (
@@ -309,6 +318,7 @@ class Node:
                     ),
                     None,
                 )
+                self.indicator = indicator
                 self.discover(entities)
                 self.client = client
                 if self.offline_since:
@@ -354,7 +364,7 @@ class Node:
 
 @asynccontextmanager
 async def lifespan(app):
-    global db, nodes
+    global db, nodes, watchers
     secret_file = HERE.parent / "esphome/secrets.yaml"
     if not secret_file.exists():
         raise RuntimeError("Create esphome/secrets.yaml using the README setup instructions.")
@@ -362,6 +372,10 @@ async def lifespan(app):
     nodes = {
         c["name"]: Node(c, secrets[c["key"]]) for c in json.loads((HERE / "nodes.json").read_text())
     }
+    for file in sorted(secret_file.parent.glob("managed-??.active.json")):
+        board = devices.Board.model_validate_json(file.read_bytes())
+        cfg, key = devices.connection(secret_file.parent, board)
+        nodes[board.name] = Node(cfg, key)
     db = database(DB)
     previous = db.execute(
         "SELECT time FROM events WHERE run IS NULL OR run NOT IN (SELECT run FROM ownership WHERE imported=1) ORDER BY id DESC LIMIT 1"
@@ -372,7 +386,7 @@ async def lifespan(app):
         finish(r["id"], "Interrupted · verify outputs")
     await asyncio.to_thread(archive.sync, DB)
     record("portal", "System", "Recorder", "Started")
-    tasks = [asyncio.create_task(node.watch()) for node in nodes.values()]
+    watchers = {n.name: asyncio.create_task(n.watch()) for n in nodes.values()}
     try:
         yield
     finally:
@@ -380,9 +394,9 @@ async def lifespan(app):
             if progress["phase"] != "Stopping":
                 sequence.cancel()
             await sequence
-        for task in tasks:
+        for task in watchers.values():
             task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        await asyncio.gather(*watchers.values(), return_exceptions=True)
         record("portal", "System", "Recorder", "Stopped")
         db.close()
 
@@ -524,8 +538,8 @@ class Switch(BaseModel):
 
 @app.post("/relay/{name}/{uid}")
 async def relay(name: str, uid: str, body: Switch):
-    if progress:
-        raise HTTPException(409, "Stop the experiment before manual control")
+    if progress or hardware_lock.locked() and body.on:
+        raise HTTPException(409, "Finish the experiment or board setup before manual control")
     if name not in nodes:
         raise HTTPException(404, "Unknown node")
     await nodes[name].command(uid, body.on)
@@ -692,6 +706,77 @@ def validate_plan(plan):
         or sum(s.seconds for s in plan.steps) > MAX_SECONDS
     ):
         raise HTTPException(422, "Check name, relay selection and 24-hour bench limit")
+
+
+hardware_lock = asyncio.Lock()
+
+
+def check_bench_idle():
+    if progress or restoring or any(n.pending for n in nodes.values()):
+        raise HTTPException(409, "Finish the current run or bench operation first")
+
+
+@app.get("/devices")
+async def device_inventory():
+    root = HERE.parent / "esphome"
+    return dict(
+        profiles=devices.catalog(root),
+        boards=devices.configs(root),
+        ports=devices.usb_ports(),
+        connected=[
+            dict(
+                name=n.name,
+                online=bool(n.client),
+                serial=n.serial,
+                indicator=bool(n.client and n.indicator),
+                revision=n.cfg.get("revision"),
+            )
+            for n in nodes.values()
+        ],
+    )
+
+
+@app.post("/devices/{number}/refresh-led")
+async def refresh_led(number: int):
+    async with hardware_lock:
+        check_bench_idle()
+        node = nodes.get(f"envirolab-{number:02d}")
+        if not node or not node.client or not node.indicator or node.indicator_mode() != 1:
+            raise HTTPException(409, "Wait for an idle, online controller with all relays OFF")
+        # Briefly request amber. The regular heartbeat restores the current colour.
+        client = node.client
+        try:
+            for _ in range(5):
+                await client.execute_service(node.indicator, {"mode": 0})
+                await asyncio.sleep(0.125)
+        except esp.APIConnectionError:
+            raise HTTPException(409, "Controller disconnected")
+        return {"ok": True}
+
+
+@app.post("/devices")
+async def prepare_device(board: devices.Board):
+    async with hardware_lock:
+        check_bench_idle()
+        return await devices.prepare(HERE.parent / "esphome", board)
+
+
+@app.post("/devices/{number}/verify")
+async def register_device(number: int, revision: str):
+    async with hardware_lock:
+        check_bench_idle()
+        root = HERE.parent / "esphome"
+        board, cfg, key = await devices.verify(root, number, revision)
+        check_bench_idle()
+        archive.write_json(root / f"{board.prefix}.active.json", board.model_dump())
+        old = watchers.pop(board.name, None)
+        if old:
+            old.cancel()
+            await asyncio.gather(old, return_exceptions=True)
+        node = Node(cfg, key)
+        nodes[board.name] = node
+        watchers[board.name] = asyncio.create_task(node.watch())
+        return {"name": board.name}
 
 
 @app.get("/people")
@@ -913,7 +998,13 @@ async def execute(plan, outputs, rid):
 @app.post("/experiments/{eid}/run")
 async def run_experiment(eid: int, confirmation: BenchConfirmation):
     global sequence, progress
-    if restoring or not confirmation.unloaded or progress or any(n.pending for n in nodes.values()):
+    if (
+        hardware_lock.locked()
+        or restoring
+        or not confirmation.unloaded
+        or progress
+        or any(n.pending for n in nodes.values())
+    ):
         raise HTTPException(409, "Confirm an unloaded, idle bench")
     owner = confirmation.person
     work.person(db, owner)

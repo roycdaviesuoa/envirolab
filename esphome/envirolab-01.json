@@ -1,0 +1,9 @@
+{
+  "number": 1,
+  "board": "esp32-c5",
+  "modules": [
+    {"type": "relay", "slot": 1, "pins": [2]},
+    {"type": "indicator", "slot": 1, "pins": [6]},
+    {"type": "gesture", "slot": 1, "pins": [9, 10]}
+  ]
+}

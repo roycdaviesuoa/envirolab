@@ -3,7 +3,7 @@ light:
   - platform: esp32_rmt_led_strip
     id: bench_pixel
     internal: true
-    pin: GPIO6
+    pin: ${pixel_pin}
     chipset: WS2812
     channel_colors: GRB
     num_leds: 1

@@ -1,0 +1,31 @@
+{
+  "id": "gesture",
+  "name": "Gravity Gesture & Touch V2.0",
+  "package": "gesture.yaml",
+  "limit": 1,
+  "connections": {
+    "RX A": "gesture_d",
+    "RX B": "gesture_c"
+  },
+  "pins": [
+    9,
+    10,
+    11,
+    12
+  ],
+  "defaults": [
+    9,
+    10
+  ],
+  "note": "Receive-only serial at 9600 baud. Both pins must be available.",
+  "options": {
+    "9/D + 10/C · existing serial wiring": [
+      9,
+      10
+    ],
+    "11/T + 12/R · UART": [
+      11,
+      12
+    ]
+  }
+}

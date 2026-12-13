@@ -1,0 +1,53 @@
+{
+  "id": "relay",
+  "name": "Gravity Relay V4.0",
+  "package": "relay.yaml",
+  "limit": 9,
+  "connections": {
+    "Signal": "relay_pin"
+  },
+  "pins": [
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    26,
+    27
+  ],
+  "defaults": [
+    3
+  ],
+  "note": "Active high. Verify startup with loads disconnected.",
+  "options": {
+    "IO 3": [
+      3
+    ],
+    "IO 4": [
+      4
+    ],
+    "IO 5": [
+      5
+    ],
+    "IO 6": [
+      6
+    ],
+    "IO 8": [
+      8
+    ],
+    "IO 26": [
+      26
+    ],
+    "IO 2": [
+      2
+    ],
+    "IO 7": [
+      7
+    ],
+    "IO 27": [
+      27
+    ]
+  }
+}

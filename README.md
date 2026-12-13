@@ -40,7 +40,19 @@ systemctl --user start envirolab
 systemctl --user status envirolab
 ```
 
-### Add a relay or sensor
+### Admin device setup
+
+Open [Admin → Devices](http://127.0.0.1:8765/admin#devices). All managed controllers use the [FireBeetle 2 ESP32-C5 IO expansion board](https://wiki.dfrobot.com/dfr1236). The [catalog](esphome/catalog/) contains one JSON file per board or module. Each module uses an approved ESPHome package. Administrator access is a separate page on the trusted local machine and has no password.
+
+1. Select an existing controller or **Add ESP32**. New controllers 02–09 use addresses 10.42.77.2–9 outside this hotspot’s current DHCP pool. Check for other static assignments first. Controller 01 retains 10.42.77.11. Reserve this existing address if adding DHCP clients.
+2. Add modules from the list and choose the matching printed IO labels. Separate the gesture module on UART 11/12 from I²C 9/10 when both are needed. The three I²C sockets share one bus. Check voltage, pin assignments and boot behaviour on the actual hardware. Verify the relay number against the wiring after changes before reusing sequences.
+3. **Validate and save settings** runs ESPHome configuration validation. It creates local `esphome/managed-NN.json` and `.yaml` files. A new board receives a unique `.key`. Back up these files securely with the original secrets. Student backups exclude hardware settings and keys.
+4. With the bench idle and loads disconnected, connect the correct USB board. Refresh the port list, verify its serial number and run the displayed command from the repository root. This compiles and replaces the firmware. The USB port number can change after unplugging a board.
+5. Choose **Verify and connect** after the board joins the hotspot. The portal checks its encrypted identity, configuration revision and relay list before activating the saved settings. The `.active.json` file preserves the verified choice across restarts. Verify live sensor reports and unplugged outputs independently. Use **Refresh LED** to restore an idle status pixel after reseating a board.
+
+The following manual instructions cover unmanaged controllers. Keep managed names and addresses out of additional entries in `portal/nodes.json`.
+
+### Add a relay or sensor manually
 
 Add a relay by including [the relay package](esphome/packages/relay.yaml) again under the existing `packages:` block in the controller YAML. Give it a distinct name, ID and unused output. For example, a second active-high relay could use the following entry.
 

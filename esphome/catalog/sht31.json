@@ -1,0 +1,25 @@
+{
+  "id": "sht31",
+  "name": "SHT31 temperature and humidity",
+  "package": "sht31.yaml",
+  "limit": 1,
+  "connections": {
+    "SDA": "sht_sda",
+    "SCL": "sht_scl"
+  },
+  "pins": [
+    9,
+    10
+  ],
+  "defaults": [
+    9,
+    10
+  ],
+  "note": "I²C address 0x44. Reports every second. Firmware validated only, awaiting hardware test.",
+  "options": {
+    "9/D + 10/C · I²C": [
+      9,
+      10
+    ]
+  }
+}

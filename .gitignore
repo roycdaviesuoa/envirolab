@@ -36,3 +36,6 @@ __pycache__/
 
 # Personal workspace backups
 *.envirolab
+
+# Machine-specific board drafts and generated ESPHome settings
+/esphome/managed-*

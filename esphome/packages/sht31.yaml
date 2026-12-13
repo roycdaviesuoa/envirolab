@@ -1,0 +1,14 @@
+i2c:
+  sda: ${sht_sda}
+  scl: ${sht_scl}
+
+sensor:
+  - platform: sht3xd
+    address: 0x44
+    update_interval: 1s
+    temperature:
+      name: Air temperature
+      force_update: true
+    humidity:
+      name: Relative humidity
+      force_update: true

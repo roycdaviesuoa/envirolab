@@ -13,6 +13,30 @@
 <button class="primary">Log in</button></form>
 <p class="foot">Choose Shared bench for earlier work and quick checks.</p>
 </section>
+<div id="adminTabs" hidden><a href="/admin">People</a><a href="/admin#devices">Devices</a></div>
+<section id="hardware" hidden>
+  <div class="row"><h2>Controllers</h2><button id="addBoard">+ Add ESP32</button></div>
+  <div class="runSetup"><label>Controller<select id="boardPicker"></select></label><button id="refreshLed" hidden>Refresh LED</button></div>
+  <p id="boardInfo"></p><p id="boardModel"></p>
+  <div id="ioMap" aria-label="Expansion board connections"></div>
+  <p class="foot">The three I²C sockets share IO9 and IO10. IO15 and IO28 are reserved for the onboard LED and boot button.</p>
+  <div class="runSetup"><label>Module<select id="modulePicker"></select></label><button id="addModule">+ Add module</button></div>
+  <div id="modules"></div>
+  <p id="pinNotice" role="status"></p>
+  <button class="primary" id="prepare">Validate and save settings</button>
+  <p class="foot">Saving prepares local ESPHome files. The running hardware stays unchanged.</p>
+  <div id="install" hidden>
+    <h2>Technician installation</h2>
+    <p id="revision"></p>
+    <p>Stop any run, disconnect all loads and verify the wiring. Connect the target board by USB. Check its serial number before replacing firmware.</p>
+    <div class="runSetup"><label>USB board<select id="portPicker"></select></label><button id="scanPorts">Refresh USB list</button></div>
+    <p id="portHelp"></p>
+    <pre id="command" hidden></pre>
+    <button id="copyCommand" hidden>Copy command</button>
+    <p>After installation, wait for the controller to reconnect to the hotspot. Verify the firmware and relay list before enabling it in the portal.</p>
+    <button id="verifyBoard">Verify and connect</button>
+  </div>
+</section>
 <section id="manage" hidden>
 <h2>Experimenters</h2>
 <form id="addPerson" class="runSetup"><label>New experimenter<input id="personName" maxlength="80" required placeholder="Name or name and initial"></label><button class="primary">Add person</button></form>
@@ -28,4 +52,5 @@
 <p class="foot">This shared computer uses names to organise work. Anyone here can open any listed workspace.</p>
 </main>
 <script src="/static/people.js"></script>
+<script src="/static/devices.js"></script>
 </html>

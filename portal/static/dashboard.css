@@ -587,3 +587,21 @@ nav a { color:#d3e7e4 }
 #gestureFeed time { margin-left: auto; font-variant-numeric: tabular-nums }
 #ruleHelp { margin: 12px 0 18px }
 #stepsPanel #ruleHelp summary, .rule > span { font-size: 14px; font-weight: 500; color: #46656a }
+
+#adminTabs, #ioMap, .moduleRow { display:flex; flex-wrap:wrap; align-items:center; gap:10px }
+#adminTabs { gap:22px; border-bottom:1px solid #cedbdb }
+#adminTabs a { padding:9px 0 }
+#adminTabs.devices a:last-child, #adminTabs.peopleList a:first-child { border-bottom:3px solid #087465 }
+#hardware select { max-width:100% }
+#ioMap { margin-top:18px; gap:6px }
+#ioMap span { padding:6px 9px; border:1px solid #ccdcdb; border-radius:6px; font-size:13px }
+#ioMap .reserved { background:#eee; color:#677 }
+#ioMap .assigned { background:#d9f2ec; color:#07574e }
+#ioMap .conflict { background:#ffe7d4; color:#88420b }
+#modules, #install { margin-top:22px }
+.moduleRow, #install { border-top:1px solid #dfe9e8; padding:16px 0 }
+.moduleRow b { flex:1 1 200px }
+.moduleRow p { margin:0; flex-basis:100% }
+#pinNotice { color:#88420b; margin:16px 0 }
+#command { white-space:pre-wrap; word-break:break-word; background:#edf4f3; padding:14px }
+#install button { margin-top:10px }
