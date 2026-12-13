@@ -24,7 +24,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from portal import archive, devices
 from portal import workspaces as work
 from portal.sampling import Windows
-from portal.tracks import history
+from portal.tracks import display_names, history
 
 HERE = Path(__file__).resolve().parent
 PORT = 8765
@@ -44,10 +44,13 @@ def database(path):
     # Keep the original on-disk table names so existing sequence IDs and run links survive.
     db.executescript("""
         PRAGMA journal_mode=WAL;
+        CREATE TABLE IF NOT EXISTS display_names(
+            node TEXT, uid TEXT, original TEXT, label TEXT, PRIMARY KEY(node,uid));
         CREATE TABLE IF NOT EXISTS experiments(id INTEGER PRIMARY KEY, plan TEXT);
         CREATE TABLE IF NOT EXISTS events (
             id INTEGER PRIMARY KEY, time TEXT, node TEXT, kind TEXT,
             channel TEXT, value TEXT, unit TEXT, run INTEGER);
+        CREATE INDEX IF NOT EXISTS names_by_run ON events(run) WHERE kind='Display name';
         CREATE INDEX IF NOT EXISTS by_gesture ON events(id) WHERE kind='Gesture';
         CREATE INDEX IF NOT EXISTS by_time ON events(time);
         CREATE INDEX IF NOT EXISTS by_run ON events(run,id);
@@ -150,13 +153,16 @@ class Node:
             record(self.name, "Gesture", "GPIO" + match[1].decode(), label)
 
     def snapshot(self):
+        labels = devices.aliases(db, self.name)
         return dict(
             name=self.name,
-            label=self.cfg["label"],
+            label=labels.get("", self.cfg["label"]),
             host=self.cfg["host"],
             online=self.client is not None,
             offline_since=self.offline_since,
-            channels=list(self.channels.values()),
+            channels=[
+                dict(ch, label=labels.get(uid, ch["name"])) for uid, ch in self.channels.items()
+            ],
         )
 
     @property
@@ -487,6 +493,7 @@ async def status(run: int | None = None, before: int | None = None, person: int 
         ).fetchone()
     ):
         raise HTTPException(404, "Run outside this workspace")
+    display = display_names(db, run)
     page = events(db, run, before).fetchmany(101) if run is not None or not person else []
     return dict(
         progress=live_progress(),
@@ -528,7 +535,16 @@ async def status(run: int | None = None, before: int | None = None, person: int 
             )
         ],
         older=len(page) > 100,
-        events=[dict(r) for r in page[:100]],
+        events=[
+            dict(
+                r,
+                node_label=display.get((r["node"], "")),
+                channel_label=display.get((r["node"], r["channel"]))
+                if r["channel"] and r["kind"] != "Display name"
+                else None,
+            )
+            for r in page[:100]
+        ],
     )
 
 
@@ -556,6 +572,9 @@ def begin_run(name, experiment, person=0, study=None):
         db.execute("INSERT INTO ownership(run,person,study) VALUES(?,?,?)", (rid, person, study))
     record("portal", "Run", name, "Started")
     for n in nodes.values():
+        for uid, label in devices.aliases(db, n.name).items():
+            if not uid or uid in n.channels:
+                record(n.name, "Display name", n.channels[uid]["name"] if uid else "", label)
         if not n.client:
             record(n.name, "Gap", "Device", "Offline at start")
         for ch in n.channels.values():
@@ -716,11 +735,35 @@ def check_bench_idle():
         raise HTTPException(409, "Finish the current run or bench operation first")
 
 
+def named_boards():
+    known = {
+        n.name: (n.cfg["label"], {uid: c["name"] for uid, c in n.channels.items()})
+        for n in nodes.values()
+    }
+    for b in devices.configs(HERE.parent / "esphome"):
+        known.setdefault(b["name"], (f"Envirolab {b['number']:02d}", {}))
+    return known
+
+
+@app.post("/devices/{name}/names")
+async def rename_device(name: str, item: devices.DisplayNames):
+    check_bench_idle()
+    known = named_boards()
+    if name not in known:
+        raise HTTPException(404, "Save the board settings before naming it")
+    devices.apply_names(db, name, item, known)
+    return {"ok": True}
+
+
 @app.get("/devices")
 async def device_inventory():
     root = HERE.parent / "esphome"
     return dict(
         profiles=devices.catalog(root),
+        names={
+            name: dict(default=default, channels=channels, labels=devices.aliases(db, name))
+            for name, (default, channels) in named_boards().items()
+        },
         boards=devices.configs(root),
         ports=devices.usb_ports(),
         connected=[

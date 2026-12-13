@@ -235,3 +235,41 @@ async def verify(root, number, revision):
     finally:
         await client.disconnect(force=True)
     return board, cfg, key
+
+
+class DisplayNames(BaseModel, extra="forbid"):
+    controller: str
+    channels: dict[str, str]
+
+
+def aliases(db, name):
+    return dict(db.execute("SELECT uid,label FROM display_names WHERE node=?", (name,)))
+
+
+def apply_names(db, name, item, known):
+    # An empty uid refers to the controller. Blank labels restore firmware defaults.
+    if item.channels.keys() != known[name][1].keys():
+        raise HTTPException(409, "Channels changed. Reload Devices before naming them.")
+    labels = {"": item.controller, **item.channels}
+    labels = {uid: value.strip() for uid, value in labels.items()}
+    if any(len(value) > 60 or not value.isprintable() for value in labels.values()):
+        raise HTTPException(422, "Use up to 60 printable characters per name")
+    controller = labels[""] or known[name][0]
+    for other, (default, _) in known.items():
+        if (
+            other != name
+            and controller.casefold() == aliases(db, other).get("", default).casefold()
+        ):
+            raise HTTPException(422, "Choose a distinct controller name")
+    channels = [(labels[uid] or original).casefold() for uid, original in known[name][1].items()]
+    if len(set(channels)) != len(channels):
+        raise HTTPException(422, "Give each channel on this controller a distinct name")
+    with db:
+        for uid, label in labels.items():
+            if label:
+                db.execute(
+                    "INSERT OR REPLACE INTO display_names VALUES (?,?,?,?)",
+                    (name, uid, known[name][1].get(uid, ""), label),
+                )
+            else:
+                db.execute("DELETE FROM display_names WHERE node=? AND uid=?", (name, uid))

@@ -18,6 +18,15 @@
   <div class="row"><h2>Controllers</h2><button id="addBoard">+ Add ESP32</button></div>
   <div class="runSetup"><label>Controller<select id="boardPicker"></select></label><button id="refreshLed" hidden>Refresh LED</button></div>
   <p id="boardInfo"></p><p id="boardModel"></p>
+  <details id="displayPanel">
+    <summary>Display names</summary>
+    <p>Names are shared by everyone on this bench. Leave a field blank to use its original name.</p>
+    <form id="namesForm">
+      <div id="nameFields"></div>
+      <button class="primary" id="saveNames">Save names</button>
+      <span id="namesResult" role="status"></span>
+    </form>
+  </details>
   <div id="ioMap" aria-label="Expansion board connections"></div>
   <p class="foot">The three I²C sockets share IO9 and IO10. IO15 and IO28 are reserved for the onboard LED and boot button.</p>
   <div class="runSetup"><label>Module<select id="modulePicker"></select></label><button id="addModule">+ Add module</button></div>

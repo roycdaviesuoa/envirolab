@@ -340,3 +340,36 @@ class Bench(unittest.IsolatedAsyncioTestCase):
         self.node.last_sample["0-Sensor-2"] -= 5
         with self.assertRaises(p.HTTPException):
             await p.run_experiment(eid, p.BenchConfirmation(unloaded=True))
+
+    async def test_names_preserve_identity_and_history(self):
+        async def rename(node, sensor):
+            await p.rename_device(
+                "test",
+                p.devices.DisplayNames(
+                    controller=node,
+                    channels={"0-Sensor-2": sensor, "0-Relay-1": "Pump", "0-Input-3": "Contact A"},
+                ),
+            )
+
+        await rename("Rig A", "Bath")
+        p.db.close()
+        p.db = p.database(p.DB)
+        self.addCleanup(p.db.close)
+        current = (await p.status())["nodes"][0]
+        self.assertEqual(current["label"], "Rig A")
+        relay = next(c for c in current["channels"] if c["kind"] == "Relay")
+        self.assertEqual(
+            (relay["name"], relay["label"], relay["uid"]), ("Relay", "Pump", "0-Relay-1")
+        )
+        rid = p.begin_run("Day", (await p.save(self.plan))["id"])
+        self.node.report(p.esp.SensorState(key=2, state=21))
+        p.finish(rid, "Completed")
+        await rename("Rig B", "Room")
+        self.assertEqual((await p.status())["nodes"][0]["label"], "Rig B")
+        tracks = p.history(p.DB, rid, p.now(), 3)["tracks"]
+        self.assertIn(("Rig A", "Bath"), [(t["node"], t["name"]) for t in tracks])
+        self.assertIn("Display name,Temp,Bath", "".join(p.export(rid)))
+        with self.assertRaises(p.HTTPException):
+            await rename("Rig C", "Pump")
+        await rename("", "")
+        self.assertEqual((await p.status())["nodes"][0]["label"], "Test")

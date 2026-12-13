@@ -605,3 +605,13 @@ nav a { color:#d3e7e4 }
 #pinNotice { color:#88420b; margin:16px 0 }
 #command { white-space:pre-wrap; word-break:break-word; background:#edf4f3; padding:14px }
 #install button { margin-top:10px }
+
+#displayPanel { margin-top: 16px; padding: 12px 16px; background: #f3f7f7; border-radius: 10px }
+#displayPanel summary { color: #086a65; cursor: pointer; font-weight: 600 }
+#nameFields label { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(180px, 1.4fr); align-items: center; gap: 12px; margin: 12px 0; font-size: 14px; overflow-wrap: anywhere }
+#nameFields input { margin: 0 }
+#namesResult { padding-inline: 10px; color: #086a65 }
+#devices h2, .checks label { overflow-wrap: anywhere; min-width: 0 }
+@media (max-width: 550px) {
+  #nameFields label { grid-template-columns: 1fr; gap: 4px }
+}

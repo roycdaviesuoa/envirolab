@@ -10,6 +10,17 @@ from fastapi import HTTPException
 KINDS = ("Relay", "Input", "Sensor")
 
 
+def display_names(db, run):
+    rows = (
+        db.execute("SELECT node,original,label FROM display_names")
+        if run is None
+        else db.execute(
+            "SELECT node,channel,value FROM events WHERE kind='Display name' AND run=?", (run,)
+        )
+    )
+    return {(node, original): label for node, original, label in rows}
+
+
 def compact(points, width):
     """Keep first, last, minimum and maximum readings per bin. Preserve breaks."""
     if len(points) <= 4000:
@@ -117,7 +128,11 @@ def history(path, run, end_time, stale):
                 key, dict(node=node, name=name, kind=kind, unit=row["unit"], points=[])
             )
             add(key, t, None if value == "Unknown" else value, row["window_s"])
+        labels = display_names(db, run)
         for track in tracks.values():
+            node, name = track["node"], track["name"]
+            track["node"] = labels.get((node, ""), node)
+            track["name"] = labels.get((node, name), name)
             if track["kind"] == "Sensor":
                 points = track["points"]
                 if (

@@ -44,6 +44,8 @@ systemctl --user status envirolab
 
 Open [Admin → Devices](http://127.0.0.1:8765/admin#devices). All managed controllers use the [FireBeetle 2 ESP32-C5 IO expansion board](https://wiki.dfrobot.com/dfr1236). The [catalog](esphome/catalog/) contains one JSON file per board or module. Each module uses an approved ESPHome package. Administrator access is a separate page on the trusted local machine and has no password.
 
+Under **Display names**, enter a controller name and names for its discovered sensors, binary inputs and relays. Select **Save names**. Clear a field to restore its default. These local labels appear for all experimenters without flashing the ESP32. The native ESPHome page and sequence identifiers stay unchanged. New runs include display name events in their history, CSV and backup so earlier recordings retain their original labels.
+
 1. Select an existing controller or **Add ESP32**. New controllers 02–09 use addresses 10.42.77.2–9 outside this hotspot’s current DHCP pool. Check for other static assignments first. Controller 01 retains 10.42.77.11. Reserve this existing address if adding DHCP clients.
 2. Add modules from the list and choose the matching printed IO labels. Separate the gesture module on UART 11/12 from I²C 9/10 when both are needed. The three I²C sockets share one bus. Check voltage, pin assignments and boot behaviour on the actual hardware. Verify the relay number against the wiring after changes before reusing sequences.
 3. **Validate and save settings** runs ESPHome configuration validation. It creates local `esphome/managed-NN.json` and `.yaml` files. A new board receives a unique `.key`. Back up these files securely with the original secrets. Student backups exclude hardware settings and keys.

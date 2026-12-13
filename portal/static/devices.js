@@ -10,6 +10,49 @@ if (admin) {
     const p=inventory.profiles[type]
     return Array.from({length:p.limit},(_,i)=>i+1).find(slot=>!board.modules.some(m=>m.type===type && m.slot===slot))
   }
+  let namesDirty=false
+  function optionName(b) {
+    const label=inventory.names?.[b.name]?.labels['']
+    return label ? label+' · '+b.name : b.name
+  }
+  function renderNames() {
+    const info=inventory.names?.[board.name]
+    $('displayPanel').hidden=!info
+    $('nameFields').replaceChildren()
+    $('namesResult').textContent=''
+    namesDirty=false
+    if(!info) return
+    for (const [uid,original] of [['',info.default],...Object.entries(info.channels)]) {
+      const row=document.createElement('label')
+      row.textContent=uid ? original : 'Controller · '+board.name
+      const input=document.createElement('input')
+      input.maxLength=60
+      input.placeholder=original
+      input.value=info.labels[uid] || ''
+      input.dataset.uid=uid
+      input.oninput=()=>{namesDirty=true;$('namesResult').textContent=''}
+      row.append(input)
+      $('nameFields').append(row)
+    }
+    if(!Object.keys(info.channels).length) {
+      const hint=document.createElement('p')
+      hint.textContent='Connect the controller and reload this page to name its channels.'
+      $('nameFields').append(hint)
+    }
+  }
+  action($('namesForm'),async()=>{
+    const fields=[...$('nameFields').querySelectorAll('input')]
+    const labels=Object.fromEntries(fields.map(el=>[el.dataset.uid,el.value.trim()]))
+    const {['']:controller,...channels}=labels
+    const name=board.name
+    await send('/devices/'+name+'/names',{controller,channels})
+    if(board.name!==name) return
+    inventory.names[name].labels=labels
+    $('boardPicker').selectedOptions[0].textContent=optionName(board)
+    $('namesResult').textContent='Names saved'
+    $('message').hidden=true
+    namesDirty=false
+  })
   async function readDevices() {
     const r=await fetch('/devices')
     if(!r.ok) throw Error('Unable to read hardware settings.')
@@ -24,7 +67,7 @@ if (admin) {
     }
     $('modulePicker').value='relay'
     $('boardPicker').replaceChildren()
-    for(const b of inventory.boards) $('boardPicker').add(new Option(b.name,b.number))
+    for(const b of inventory.boards) $('boardPicker').add(new Option(optionName(b),b.number))
     selectBoard(number || inventory.boards[0]?.number || nextNumber())
   }
   function selectBoard(number) {
@@ -43,6 +86,7 @@ if (admin) {
     $('boardInfo').textContent=board.host+' · '+(target()?.online?'Online':target()?'Offline':'Not connected')
     $('addBoard').disabled=!nextNumber() || !existing
     $('message').hidden=true
+    renderNames()
     renderBoard()
     showPorts()
   }
@@ -100,13 +144,14 @@ if (admin) {
     board.modules.push({type,slot:available(type),pins:[...pins]})
     edit()
   }
-  const discard=()=>!changed || confirm('Discard unsaved board settings?')
+  const discard=()=>!(changed || namesDirty) || confirm('Discard unsaved board settings or names?')
   $('boardPicker').onchange=e=>{
     if(discard()) selectBoard(Number(e.target.value))
     else e.target.value=board.number
   }
   $('addBoard').onclick=()=>{if(discard()) selectBoard(nextNumber())}
   action($('prepare'),async()=>{
+    if(namesDirty) return message('Save the display names first.')
     const {number,modules}=board
     const panel=$('hardware')
     panel.inert=true
@@ -141,6 +186,7 @@ if (admin) {
     $('portHelp').textContent='Command copied. Verify the port again before running it.'
   })
   action($('verifyBoard'),async()=>{
+    if(namesDirty) return message('Save the display names first.')
     const {number,revision}=board
     const result=await send('/devices/'+number+'/verify?revision='+revision,{})
     await loadBoards(number)

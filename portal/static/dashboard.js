@@ -543,19 +543,21 @@ function editor(data) {
       id: n.name+'/'+c.uid,
       gestures:c.gestures,
       node: n.label,
-      name: c.name,
+      name: c.label || c.name,
       kind: c.kind,
       unit: c.unit,
       points: []
     })))
-  const sensorChange = JSON.stringify(nextSensors) !== JSON.stringify(sensors)
+  const relayLabels=data.nodes.flatMap(n=>n.channels.filter(c=>c.writable).map(c=>n.label+' / '+(c.label||c.name)))
+  const sensorChange = JSON.stringify(nextSensors) !== JSON.stringify(sensors) ||
+    JSON.stringify(relayLabels)!==JSON.stringify(Object.values(outputs).map(o=>o.label))
   sensors = nextSensors
   outputs = {}
   data.nodes.forEach(n => n.channels.filter(c => c.writable).forEach(c => {
     outputs[n.name + '/' + c.uid] = {
       node: n.label,
-      name: c.name,
-      label: n.label + ' / ' + c.name,
+      name: c.label || c.name,
+      label: n.label + ' / ' + (c.label || c.name),
       off: n.online && c.value === 'OFF'
     }
   }))
@@ -711,12 +713,12 @@ function device(n) {
     const writable = c.writable
     const control = writable ? `<button data-url="/relay/${esc(n.name)}/${esc(c.uid)}" disabled></button>` : ''
     return `<div class="channel">
-      <div><small>${esc(c.kind)}</small><b>${esc(c.name)}</b></div>
+      <div><small>${esc(c.kind)}</small><b title="${esc(c.name)}">${esc(c.label || c.name)}</b></div>
       <div class="actions"><span class="measurement"></span>${control}</div>
     </div>`
   }).join('')
   return `<article>
-    <div class="row"><h2>${esc(n.label)}</h2><span class="connection"></span></div>
+    <div class="row"><h2 title="${esc(n.name)}">${esc(n.label)}</h2><span class="connection"></span></div>
     ${channels || '<p>Waiting for the first report…</p>'}
     <a target="_blank" rel="noopener" href="http://${esc(n.host)}/">Device page ↗</a>
   </article>`
@@ -849,7 +851,7 @@ async function refresh() {
     $('newer').disabled = !pages.length
     $('page').textContent = 'Page ' + (pages.length + 1)
     set('events', events.map(e =>
-      `<tr class="${e.kind==='Gap'?'gap':e.kind==='Resume'?'resume':''}"><td title="${esc(e.time)}">${time(e.time)}.${e.time.slice(20,23)}${elapsed(e)}</td><td>${esc(e.node)}</td><td>${esc(e.kind)}</td><td>${esc(e.channel)}</td><td><strong>${esc(e.value)} ${esc(e.unit)}</strong>${e.samples==null?'':'<br>Mean · '+e.samples+' readings / '+e.window_s+' s · '+esc(e.quality)}</td></tr>`
+      `<tr class="${e.kind==='Gap'?'gap':e.kind==='Resume'?'resume':''}"><td title="${esc(e.time)}">${time(e.time)}.${e.time.slice(20,23)}${elapsed(e)}</td><td title="${esc(e.node)}">${esc(e.node_label || e.node)}</td><td>${esc(e.kind)}</td><td title="${esc(e.channel)}">${esc(e.channel_label || e.channel)}</td><td><strong>${esc(e.value)} ${esc(e.unit)}</strong>${e.samples==null?'':'<br>Mean · '+e.samples+' readings / '+e.window_s+' s · '+esc(e.quality)}</td></tr>`
       ).join('') || '<tr><td colspan="5">No events recorded</td></tr>')
   } catch (e) {
     if (id === seq) {
