@@ -446,7 +446,7 @@ function draw() {
  <label><input aria-label="Step ${i+1} ${planned.unit===60?"minutes":"seconds"}" type="number" min="${1/planned.unit}" max="${86400/planned.unit}" step="any" value="${scaled(s.seconds)}"> ${planned.unit===60?"min":"sec"}</label>
  <div class="checks">${selection.map(k=>`<label><input type="checkbox" value="${esc(k)}" ${s.on.includes(k)?'checked':''}>${esc(label(k))}</label>`).join('')}</div>
  <label>Average every <select aria-label="Step ${i+1} averaging interval" data-interval>${[...new Set([1,5,10,15,30,60,120,300,600,s.interval||1])].sort((a,b)=>a-b).map(v=>`<option value="${v}" ${v===(s.interval||1)?'selected':''}>${v%60?v+' s':v/60+' min'}</option>`).join('')}</select></label>
- <div class="rule">${ruleControls(s.condition,i)}</div>
+ <div class="rule"><span>Condition</span>${ruleControls(s.condition,i)}</div>
  <button aria-label="Remove step ${i+1}" ${steps.length===1?'disabled':''}>×</button></div>`).join('')
   preview()
 }
@@ -729,6 +729,18 @@ function renderDevices(nodes) {
   })
 }
 
+function showGestures(data) {
+  $('gestures').hidden = !data.gestures
+  if (!data.gestures) return
+  const online = data.nodes.some(n=>n.online && n.channels.some(c=>c.name==='Received gesture and touch events'))
+  $('gestureStatus').textContent = online ? 'Newest first' : 'Offline'
+  set('gestureFeed',data.gestures.map(e=>{
+    const stamp=time(e.time)
+    const label=data.nodes.find(n=>n.name===e.node)?.label || e.node
+    return `<div><b>${esc(e.value)}</b><span>${esc(label)}</span><time>${esc(stamp)}.${esc(e.time.slice(20,23))}</time></div>`
+  }).join('') || '<p>Waiting for a gesture or touch…</p>')
+}
+
 function monitor(test) {
   $('endurance').hidden = !test || test.state === 'Stopped'
   if (!test) return
@@ -778,7 +790,10 @@ async function refresh() {
       $('summary').textContent = offline ? offline + ' of ' + total + ' offline' :
         missing ? missing + ' channels awaiting data' : total + ' online'
     }
-    if (dashboard) renderDevices(nodes)
+    if (dashboard) {
+      renderDevices(nodes)
+      showGestures(data)
+    }
     if (editing || !$('past').open) return
     $('past').querySelector('summary').textContent=person ? 'Run history' : 'Recent activity and run history'
     const listed=studyId ? runs.filter(r=>r.study===studyId) : runs
@@ -818,6 +833,7 @@ async function refresh() {
       $('health').classList.add('lost');
       $('summary').textContent = 'Retrying connection…';
       set('devices', '<article>Live controls unavailable</article>');
+      $('gestureStatus').textContent='Offline'
       $('endurance').hidden = true;
       $('play').disabled = true
     }

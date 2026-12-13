@@ -10,6 +10,10 @@
 <div class="row intro" id="notice"><div><h1>Bench dashboard</h1><p id="summary">Checking configured devices…</p></div><div id="runAction"><span class="badge">Unloaded bench only</span></div></div>
 <p id="warning" role="alert" hidden></p>
 <div id="devices"></div>
+<section id="gestures" hidden>
+<div class="row"><h2>Gestures and touches</h2><span class="badge" id="gestureStatus"></span></div>
+<div id="gestureFeed"></div>
+</section>
 <section id="endurance" hidden></section>
 <section id="editor">
 <div class="row"><h2>Sequence editor</h2><span id="saved" class="badge"></span></div>
@@ -30,7 +34,9 @@
 </div>
 <p id="resizeHint">Resizes all steps proportionally, rounded to whole seconds.</p>
 <div id="preview"></div>
-<details id="stepsPanel" open><summary>Step settings</summary><p class="foot" id="sensorHint" hidden>Connect a numeric sensor to enable sensor rules.</p><p class="foot">Save one average per sensor for each interval. Rules use live readings.</p><div id="steps"></div></details>
+<details id="stepsPanel" open><summary>Step settings</summary><p class="foot" id="sensorHint" hidden>Connect a numeric sensor to enable sensor rules.</p><p class="foot">Save one average per sensor for each interval. Rules use live readings.</p><details id="ruleHelp"><summary>How to use a sensor condition</summary>
+<p>Change <b>Timed</b> to <b>End step when</b> to advance early, or <b>Relays on while</b> to control the checked relays. Choose the sensor, comparison and limit.</p>
+<p>For example, use <b>Received gesture and touch events</b> above <b>0</b> to respond to any gesture or touch. This uses the latest one-second count. The averaging interval only affects recorded data.</p></details><div id="steps"></div></details>
 <div class="row"><button id="add">+ Add step</button><strong id="duration"></strong></div>
 </fieldset>
 <p class="foot">Editing and saving only change the sequence. Use <a id="useSequence" href="/experiments">Experiments →</a> to record a run.</p>

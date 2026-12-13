@@ -570,3 +570,20 @@ nav a { color:#d3e7e4 }
 #studyForm textarea { width:100%; font:inherit; background:white; border:1px solid #cbdada; border-radius:8px; padding:10px; resize:vertical }
 #studyNote { white-space:pre-wrap; overflow-wrap:anywhere }
 #studyPicker { max-width:100% }
+
+#gestureFeed > div {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 0;
+  border-top: 1px solid #e1ebeb;
+  color: #536d71;
+  align-items: baseline;
+  font-size: 13px;
+}
+#gestureFeed b { color: #183638; min-width: 110px; font-size: 15px }
+#gestureFeed > div:first-child { margin-top: 12px }
+#gestureFeed > div:first-child b { color: #076c64 }
+#gestureFeed time { margin-left: auto; font-variant-numeric: tabular-nums }
+#ruleHelp { margin: 12px 0 18px }
+#stepsPanel #ruleHelp summary, .rule > span { font-size: 14px; font-weight: 500; color: #46656a }

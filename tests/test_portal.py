@@ -258,3 +258,20 @@ class Bench(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.node.indicator_mode(), 1)
         self.node.offline()
         self.assertEqual(self.node.indicator_mode(), 0)
+
+    async def test_named_gestures(self):
+        from types import SimpleNamespace
+
+        self.node.discover([p.esp.SensorInfo(key=2, name="Received gesture and touch events")])
+        for code in (1, 0x22, 0x22, 0x25, 0x26):
+            self.node.gesture_log(
+                SimpleNamespace(
+                    message=f"\x1b[0;32m[I][gesture:051]: GPIO9 event 0x{code:02x}\x1b[0m".encode()
+                )
+            )
+        self.node.gesture_log(SimpleNamespace(message=b"[I][other:051]: GPIO9 event 0x01"))
+        self.assertEqual(
+            [e["value"] for e in (await p.status())["gestures"]],
+            ["Touch 5", "Touch 2", "Touch 2", "Right"],
+        )
+        self.assertIn("Gesture,GPIO9,Touch 2", "".join(p.export(None)))

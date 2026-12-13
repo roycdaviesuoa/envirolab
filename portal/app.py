@@ -4,6 +4,7 @@ import io
 import json
 import logging
 import math
+import re
 import sqlite3
 import tempfile
 import time
@@ -47,6 +48,7 @@ def database(path):
         CREATE TABLE IF NOT EXISTS events (
             id INTEGER PRIMARY KEY, time TEXT, node TEXT, kind TEXT,
             channel TEXT, value TEXT, unit TEXT, run INTEGER);
+        CREATE INDEX IF NOT EXISTS by_gesture ON events(id) WHERE kind='Gesture';
         CREATE INDEX IF NOT EXISTS by_time ON events(time);
         CREATE INDEX IF NOT EXISTS by_run ON events(run,id);
         CREATE TABLE IF NOT EXISTS runs (
@@ -92,6 +94,20 @@ TYPES = {
 }
 
 
+# Only consume validated frames emitted by packages/gesture.yaml.
+GESTURES = {
+    1: "Right",
+    2: "Left",
+    3: "Back",
+    4: "Forward",
+    5: "Pull up",
+    6: "Pull down",
+    7: "Hand removed",
+    **{0x20 + i: f"Touch {i}" for i in range(1, 6)},
+}
+GESTURE_LOG = re.compile(rb"\[gesture:\d+\]: GPIO(9|10) event 0x([0-9a-fA-F]{2})\b")
+
+
 class Node:
     def __init__(self, cfg, secret):
         self.cfg = cfg
@@ -123,6 +139,11 @@ class Node:
                 ch["value"] = None
                 record(self.name, "Gap", ch["name"], "No sensor report for 3 seconds")
 
+    def gesture_log(self, message):
+        match = GESTURE_LOG.search(message.message)
+        if match and (label := GESTURES.get(int(match[2], 16))):
+            record(self.name, "Gesture", "GPIO" + match[1].decode(), label)
+
     def snapshot(self):
         return dict(
             name=self.name,
@@ -132,6 +153,10 @@ class Node:
             offline_since=self.offline_since,
             channels=list(self.channels.values()),
         )
+
+    @property
+    def has_gestures(self):
+        return any(c["name"] == "Received gesture and touch events" for c in self.channels.values())
 
     def discover(self, entities):
         self.channels.clear()
@@ -264,6 +289,10 @@ class Node:
                     if ch["kind"] == "Sensor"
                 }
                 client.subscribe_states(self.report)
+                if self.has_gestures:
+                    client.subscribe_logs(
+                        self.gesture_log, log_level=esp.LogLevel.LOG_LEVEL_INFO, dump_config=False
+                    )
                 previous = None
                 renew = 0
                 while not lost.is_set():
@@ -416,6 +445,18 @@ async def status(run: int | None = None, before: int | None = None, person: int 
     return dict(
         progress=live_progress(),
         person=name,
+        gestures=[
+            dict(row)
+            for row in db.execute(
+                """
+            SELECT time,node,value FROM events WHERE kind='Gesture'
+            AND (run IS NULL OR run IN (SELECT run FROM ownership WHERE person=? AND imported=0))
+            ORDER BY id DESC LIMIT 6""",
+                (person,),
+            )
+        ]
+        if any(n.has_gestures for n in nodes.values())
+        else None,
         studies=[
             dict(r)
             for r in db.execute("SELECT * FROM studies WHERE person=? ORDER BY id DESC", (person,))
