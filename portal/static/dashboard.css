@@ -71,9 +71,9 @@ p {
   margin: 32px 0 23px
 }
 
-.grid {
+#devices {
   display: grid;
-  grid-template-columns: 1.6fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 390px), 1fr));
   gap: 20px
 }
 
@@ -86,7 +86,6 @@ section {
   padding: 24px
 }
 
-article+article,
 section {
   margin-top: 20px
 }
@@ -152,10 +151,6 @@ input {
   margin: 13px 0 10px
 }
 
-form button {
-  width: 100%
-}
-
 .badge {
   background: #eaf0f1;
   color: #536669;
@@ -196,20 +191,6 @@ form button {
   background: #fff0e5;
   padding: 12px;
   border-radius: 8px
-}
-
-#run {
-  background: #f8fcfb
-}
-
-#run h2 {
-  margin-bottom: 8px
-}
-
-#run strong {
-  display: block;
-  margin-top: 14px;
-  overflow-wrap: anywhere
 }
 
 .scroll {
@@ -257,10 +238,6 @@ select {
 }
 
 @media(max-width:760px) {
-  .grid {
-    grid-template-columns: 1fr
-  }
-
   .row {
     align-items: flex-start;
     flex-wrap: wrap
@@ -386,9 +363,9 @@ fieldset {
 
 html:not(.sequences) #editor,
 html:not(.experiments) #experiment,
-html:not(.dashboard) .grid,
+html:not(.dashboard) #devices,
 html:not(.dashboard) #endurance,
-.sequences #history {
+.sequences #past {
   display: none
 }
 
@@ -562,3 +539,22 @@ td:first-child {
   accent-color: #087d72;
   cursor: pointer;
 }
+
+#health { color: #d3e7e4; font-size: 13px }
+#health.lost { color: #ffd6a2 }
+#devices article { box-shadow: none }
+#devices .channel { margin: 0; padding: 16px 0; gap: 12px }
+#devices .channel b { display: block; font-size: 16px; overflow-wrap: anywhere }
+#devices .row { margin-bottom: 14px }
+#devices .connection { font-size: 13px; color: #497071 }
+#devices a { font-weight: 500; font-size: 13px }
+#devices .measurement { font-weight: 600; font-size: 17px; font-variant-numeric: tabular-nums }
+#devices .channel button { min-width: 96px }
+#devices .energised .measurement { color: #096552; background: #dff6eb; padding: 3px 10px; border-radius: 8px }
+#devices .energised button { background: #12665e; color: white }
+#devices .offline { border-color: #c88942 }
+#devices .offline .connection, #devices .missing .measurement { color: #914613; font-weight: 600 }
+.dashboard #past { margin-top: 24px; border-top: 1px solid #cbdada; padding-top: 15px }
+.dashboard #past summary { cursor: pointer; color: #375c5c; font-weight: 600; font-size: 14px }
+.experiments #past summary { display: none }
+#past #history { margin-top: 16px }

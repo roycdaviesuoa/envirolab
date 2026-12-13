@@ -364,23 +364,13 @@ async def relay(name: str, uid: str, body: Switch):
     return {"ok": True}
 
 
-class Run(BaseModel):
-    name: str
-
-
-@app.post("/runs")
-async def start(body: Run):
-    return {"id": begin_run(body.name)}
-
-
-def begin_run(name, experiment=None):
+def begin_run(name, experiment):
     name = name.strip()
     if not 1 <= len(name) <= 80 or db.execute("SELECT id FROM runs WHERE end IS NULL").fetchone():
         raise HTTPException(409, "Enter a run name or finish the active run")
     with db:
         rid = db.execute("INSERT INTO runs(name,start) VALUES(?,?)", (name, now())).lastrowid
-        if experiment is not None:
-            db.execute("INSERT INTO run_experiments VALUES(?,?)", (rid, experiment))
+        db.execute("INSERT INTO run_experiments VALUES(?,?)", (rid, experiment))
     record("portal", "Run", name, "Started")
     for n in nodes.values():
         if not n.client:
@@ -398,14 +388,7 @@ async def stop(rid: int):
             sequence.cancel()
         await asyncio.shield(sequence)
         return {"ok": True}
-    run = db.execute("SELECT name FROM runs WHERE id=? AND end IS NULL", (rid,)).fetchone()
-    if not run:
-        raise HTTPException(409, "Run already closed")
-    record("portal", "Run", run["name"], "Ended")
-    with db:
-        db.execute("UPDATE runs SET end=? WHERE id=?", (now(), rid))
-    await asyncio.to_thread(archive.sync, DB, run=rid)
-    return {"ok": True}
+    raise HTTPException(409, "Run is not active")
 
 
 class Step(BaseModel):

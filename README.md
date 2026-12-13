@@ -91,7 +91,7 @@ A **sequence** is a reusable timing plan. Each **run** records one execution, th
 2. Click a relay block to toggle it. Drag a divider to adjust neighbouring steps or move the cursor on the ruler and choose **Split step**. Use **Step settings** for exact durations. Sensor rows are read-only. Editing never sends relay commands.
 3. Select **Save sequence** to store a version. **Download JSON** exports the sequence without credentials or measurements. Use **Open file** to reload it. Matching plans reuse a local version. Save new or edited plans before running. Missing original relays prevent execution.
 4. In **Experiments**, choose a saved sequence and enter an optional run name. Check the read-only preview. With all loads physically disconnected and participating outputs reporting OFF, check **All relay loads are disconnected** and select **Start run**. The check lasts until the page reloads. The playhead pauses during switching and follows confirmed holds. The server requests OFF before ON at each transition and requests OFF on completion or Stop. Closing the page leaves the sequence running. Verify outputs independently after an interruption.
-5. Use **Recorded timeline** to select a run, inspect reports at the cursor, choose **Use for new run** or **Export CSV**. The unfiltered chart shows the last 15 minutes. The event table and CSV cover the full selection. Dashboard **Manual recording** creates a named interval without switching relays.
+5. Use **Recorded timeline** to select a run, inspect reports at the cursor, choose **Use for new run** or **Export CSV**. The unfiltered chart shows the last 15 minutes. The event table and CSV cover the full selection. Recording starts and ends automatically with each sequence run.
 
 ## Local files
 
@@ -106,7 +106,7 @@ data/
     readings.csv
 ```
 
-The portal writes metadata and a copy of the sequence at the start. Manual recordings have no sequence file. While the run is active, events go to SQLite. On completion, Stop or recovery after an interruption, the portal updates the metadata and writes the CSV in chronological order. Each row includes UTC `time` and Auckland `time_local` with milliseconds and offset. These are portal receipt times. The browser CSV download uses the same fields in newest-first order.
+The portal writes metadata and a copy of the sequence at the start. While the run is active, events go to SQLite. On completion, Stop or recovery after an interruption, the portal updates the metadata and writes the CSV in chronological order. Each row includes UTC `time` and Auckland `time_local` with milliseconds and offset. These are portal receipt times. The browser CSV download uses the same fields in newest-first order.
 
 The files are generated copies. Use **Open file** to import an edited sequence. Missing files are rebuilt from SQLite at startup. Git ignores the entire `data/` directory.
 

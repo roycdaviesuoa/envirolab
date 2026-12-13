@@ -60,10 +60,10 @@ class Bench(unittest.IsolatedAsyncioTestCase):
         self.assertIn("OFF unconfirmed", (await p.status(rid))["events"][0]["value"])
 
     async def test_sensor_history(self):
-        await p.start(p.Run(name="Readings"))
+        p.begin_run("Readings", (await p.save(self.plan))["id"])
         self.node.report(p.esp.SensorState(key=2, state=23.5))
         self.node.report(p.esp.BinarySensorState(key=3, state=True))
-        await p.stop(1)
+        p.finish(1, "Completed")
         csv = "".join(p.export(1))
         self.assertIn("Sensor,Temp,23.5,C", csv)
         self.assertIn("Input,Contact,ON", csv)
@@ -72,7 +72,7 @@ class Bench(unittest.IsolatedAsyncioTestCase):
 
     async def test_restart(self):
         await p.save(self.plan)
-        await p.start(p.Run(name="Interrupted run"))
+        p.begin_run("Interrupted run", 1)
         p.db.close()
         with tempfile.TemporaryDirectory() as root:
             app_path = Path(root) / "portal"
@@ -118,10 +118,10 @@ class Bench(unittest.IsolatedAsyncioTestCase):
 
     async def test_history_paging_and_restart(self):
         with patch.object(self, "switch_command") as command:
-            await p.start(p.Run(name="Day"))
+            p.begin_run("Day", (await p.save(self.plan))["id"])
             for i in range(220):
                 self.node.report(p.esp.SensorState(key=2, state=i))
-            await p.stop(1)
+            p.finish(1, "Completed")
             command.assert_not_called()
         p.db.close()
         p.db = p.database(p.DB)
@@ -187,14 +187,24 @@ class Bench(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(p.archive.sync(p.DB))
         self.assertEqual(original, (folder / "readings.csv").read_bytes())
 
-    async def test_manual_archive_and_version_names(self):
+    async def test_legacy_archive_and_version_names(self):
         self.plan.name = "../../Test"
         await p.save(self.plan)
         await p.save(self.plan)
         root = p.DB.parent / "data"
         self.assertEqual(len(list((root / "sequences").glob("test-v*.json"))), 2)
-        await p.start(p.Run(name="Recording"))
-        await p.stop(1)
+        with p.db:
+            p.db.execute("INSERT INTO runs(name,start) VALUES(?,?)", ("Legacy recording", p.now()))
+        p.finish(1, "Completed")
+        self.assertTrue(p.archive.sync(p.DB))
         (folder,) = (root / "experiments").glob("*/*")
         self.assertFalse((folder / "sequence.json").exists())
         self.assertTrue((folder / "readings.csv").is_file())
+
+    async def test_only_sequences_start_runs(self):
+        self.assertNotIn("/runs", {route.path for route in p.app.routes})
+        rid = await self.begin()
+        await p.stop(rid)
+        self.assertEqual((await p.status())["runs"][0]["sequence_id"], 1)
+        with self.assertRaises(p.HTTPException):
+            await p.stop(rid)

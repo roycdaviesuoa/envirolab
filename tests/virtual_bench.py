@@ -209,7 +209,13 @@ async def main():
                 await page.wait_for_selector("#notice button", state="hidden")
                 assert next(p.events(p.db, 3))["value"] == "Stopped"
                 await page.goto(origin)
-                await page.wait_for_selector(".online")
+                await page.wait_for_selector("#devices .connection")
+                assert not await page.locator("#start").count()
+                assert not await page.locator("#recorded").is_visible()
+                await page.wait_for_function(
+                    "document.querySelector('#devices').innerText.includes('°C')"
+                )
+                await page.click("#past summary")
                 procs[0].terminate()
                 procs[0].wait(5)
                 await page.wait_for_selector("#devices article:first-child button:disabled")

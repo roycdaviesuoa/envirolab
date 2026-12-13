@@ -12,7 +12,7 @@ Run the portal on this computer over the Envirolab hotspot. Preserve independent
 
 1. **Dashboard.** Verify independent device links, encrypted multi-node monitoring, manual control and disabling of controls during disconnects. Compare the unloaded relay's reported state across both interfaces.
 2. **Acquisition.** Persist numeric samples, binary inputs, relay reports, requests, connection changes and gaps in SQLite. Provide paged history and CSV. Mark disconnected nodes and flag numeric streams missing reports for more than three seconds. Resume without inventing readings.
-3. **Experiment records.** Group data into named intervals, compare channels on one timeline and preserve saved runs across restarts. Recording alone must send no commands.
+3. **Experiment records.** Group data into named intervals, compare channels on one timeline and preserve saved runs across restarts. Start and end each recording automatically with its sequence.
 4. **Sequencing.** Save and reload versions at `/sequences`. Select a saved version and name each run at `/experiments`. Verify repeated sequences in simulation, live progress, Stop and OFF requests at completion. Only use unloaded bench outputs.
 
 ## Physical validation still to perform

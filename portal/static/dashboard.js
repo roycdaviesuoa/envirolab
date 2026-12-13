@@ -39,7 +39,6 @@ let catalog = [],
   steps = [],
   loaded = '',
   dirty = true,
-  activeRun = false,
   running = false,
   ready = false
 const label = k => outputs[k]?.label || k
@@ -364,10 +363,10 @@ function load(id) {
 function lock() {
   const pendingLength = Math.round(Number($('length').value) * planned.unit) !== totalSeconds()
   $('useSequence').href = loaded && !dirty && !pendingLength ? '/experiments?sequence=' + loaded : '/experiments'
-  $('runName').disabled = activeRun
-  $('selectedPlan').disabled = activeRun
-  $('unloaded').disabled = activeRun
-  $('play').disabled = !$('unloaded').checked || !experimenting || activeRun || !loaded || !selection.every(k => outputs[k]?.off)
+  $('runName').disabled = running
+  $('selectedPlan').disabled = running
+  $('unloaded').disabled = running
+  $('play').disabled = !$('unloaded').checked || !experimenting || running || !loaded || !selection.every(k => outputs[k]?.off)
   $('save').disabled = !editing || pendingLength || !dirty || !selection.length
   $('draft').disabled = running
   $('library').disabled = running
@@ -381,7 +380,6 @@ function editor(data) {
   catalog = data.sequences
   const last = running
   running = !!data.progress
-  activeRun = data.runs.some(r => !r.end)
   const nextSensors = data.nodes.flatMap(n => n.channels.filter(c => ['Input', 'Sensor'].includes(c.kind))
     .map(c => ({
       node: n.label,
@@ -422,14 +420,13 @@ function editor(data) {
     selection = [...new Set([...selection, ...Object.keys(outputs)])];
     draw()
   }
-  const active = data.runs.find(r => !r.end)
-  set('runAction', active ?
-    `<button class="stop" data-url="/runs/${active.id}/stop">${p?'Stop run':'End run'}</button>` :
+  set('runAction', p ?
+    `<button class="stop" data-url="/runs/${p.id}/stop">Stop run</button>` :
     '<span class="badge">Unloaded bench only</span>')
   if ((editing || experimenting && loaded) && (sensorChange || last && !running)) preview()
   if (!editing) showProgress(p)
   else if (p) $('summary').textContent = 'Run #'+p.id+' active · Editing locked during run'
-  set('live', !running && activeRun ? 'End the manual recording before running a sequence.' : !loaded ? '' : !running && !selection.every(k => outputs[k]
+  set('live', !loaded ? '' : !running && !selection.every(k => outputs[k]
       ?.off) ? 'All listed relays must be online and OFF before starting.' : '')
   lock()
 }
@@ -495,7 +492,7 @@ $('save').onclick = async () => {
 }
 $('unloaded').onchange = lock
 $('play').onclick = async () => {
-  if (!experimenting || !loaded || activeRun || !$('unloaded').checked) return
+  if (!experimenting || !loaded || running || !$('unloaded').checked) return
   const result = await post('/sequences/' + loaded + '/runs', {
     name: $('runName').value.trim(),
     unloaded: $('unloaded').checked
@@ -507,16 +504,58 @@ $('play').onclick = async () => {
   }
 }
 
+// Keep the controls mounted while live readings change.
+const dashboard = !editing && !experimenting
+$('past').open = experimenting
+$('past').ontoggle = () => {
+  if (dashboard && $('past').open) refresh()
+}
+
 function device(n) {
   const channels = n.channels.map(c => {
-    const on = c.value === 'ON'
-    return `<div class="channel"><div><b>${esc(c.name)}</b><p>${c.time?'Last report '+time(c.time):'Awaiting report'}</p></div>
- <div class="actions"><span class="badge ${on?'online':''}">${esc(c.value??'Unknown')} ${esc(c.unit)}</span>
- ${c.writable?`<button data-url="/relay/${esc(n.name)}/${esc(c.uid)}" data-on="${!on}" ${!n.online||!c.value||busy||running?'disabled':''} class="${on?'':'primary'}">Turn ${on?'off':'on'}</button>`:''}</div></div>`
+    const writable = c.writable
+    const control = writable ? `<button data-url="/relay/${esc(n.name)}/${esc(c.uid)}" disabled></button>` : ''
+    return `<div class="channel">
+      <div><small>${esc(c.kind)}</small><b>${esc(c.name)}</b></div>
+      <div class="actions"><span class="measurement"></span>${control}</div>
+    </div>`
   }).join('')
-  return `<article><div class="row"><div><small>ESPHome · ${esc(n.host)}</small><h2>${esc(n.label)}</h2></div><span class="badge ${n.online?'online':''}">● ${n.online?'Online':'Offline'}</span></div>
- ${!n.online&&n.offline_since?'<p>Data gap since '+time(n.offline_since)+'</p>':''}
- ${channels||'<p>Waiting for device data…</p>'}<a target="_blank" rel="noopener" href="http://${esc(n.host)}/">Open device page ↗</a></article>`
+  return `<article>
+    <div class="row"><h2>${esc(n.label)}</h2><span class="connection"></span></div>
+    ${channels || '<p>Waiting for the first report…</p>'}
+    <a target="_blank" rel="noopener" href="http://${esc(n.host)}/">Device page ↗</a>
+  </article>`
+}
+
+function renderDevices(nodes) {
+  set('devices', nodes.map(device).join('') || '<article>No devices configured</article>')
+  nodes.forEach((n, i) => {
+    const card = $('devices').children[i]
+    const connection = card.querySelector('.connection')
+    connection.textContent = n.online ? 'Online' : 'Offline'
+    connection.title = !n.online && n.offline_since ? 'Offline since ' + time(n.offline_since) : n.host
+    card.classList.toggle('offline', !n.online)
+    const channels = card.querySelectorAll('.channel')
+    n.channels.forEach((c, j) => {
+      const row = channels[j]
+      const value = row.querySelector('.measurement')
+      const missing = !n.online || c.value == null
+      const on = !missing && c.value === 'ON'
+      const reading = missing ? (n.online ? 'No data' : '—') : c.value + (c.unit ? ' ' + c.unit : '')
+      if (value.textContent !== reading) value.textContent = reading
+      value.title = c.time ? 'Last report ' + time(c.time) : 'Awaiting report'
+      row.classList.toggle('missing', missing && n.online)
+      row.classList.toggle('energised', on && c.kind === 'Relay')
+      const button = row.querySelector('button')
+      if (button) {
+        const action = on ? 'Turn off' : 'Turn on'
+        if (button.textContent !== action) button.textContent = action
+        button.dataset.on = String(!on)
+        button.disabled = missing || busy || running
+        button.title = running ? 'Controlled by the active experiment' : ''
+      }
+    })
+  })
 }
 
 function monitor(test) {
@@ -557,16 +596,17 @@ async function refresh() {
       runs,
       events
     } = data
-    $('health').textContent = '●  Portal connected'
-    if (!running) $('summary').textContent = nodes.filter(n => n.online).length + ' / ' + nodes.length +
-      ' online · Envirolab Wi-Fi'
-    set('devices', nodes.map(device).join(''))
-    const active = runs.find(r => !r.end)
-    $('start').hidden = !!active
-    set('current', active ?
-      `<strong>${esc(active.name)}</strong><p>Started ${time(active.start)}</p><a href="/experiments">Experiments →</a>` :
-      '')
-    if (editing) return
+    $('health').textContent = 'Connected'
+    $('health').classList.remove('lost')
+    if (!running) {
+      const offline = nodes.filter(n => !n.online).length
+      const total = nodes.length + (nodes.length === 1 ? ' device' : ' devices')
+      const missing = nodes.filter(n=>n.online).flatMap(n=>n.channels).filter(c=>c.value==null).length
+      $('summary').textContent = offline ? offline + ' of ' + total + ' offline' :
+        missing ? missing + ' channels awaiting data' : total + ' online'
+    }
+    if (dashboard) renderDevices(nodes)
+    if (editing || !$('past').open) return
     const selected = $('filter').value
     set('filter', '<option value="">All events</option>' + runs.map(r =>
       `<option value="${r.id}">#${r.id} · ${time(r.start)} · ${esc(r.name)}</option>`).join(''))
@@ -590,7 +630,8 @@ async function refresh() {
       ).join('') || '<tr><td colspan="5">No events recorded</td></tr>')
   } catch (e) {
     if (id === seq) {
-      $('health').textContent = 'Portal offline';
+      $('health').textContent = 'Portal offline'
+      $('health').classList.add('lost');
       $('summary').textContent = 'Retrying connection…';
       set('devices', '<article>Live controls unavailable</article>');
       $('endurance').hidden = true;
@@ -617,7 +658,6 @@ async function post(url, body) {
       signal: AbortSignal.timeout(6500)
     })
     if (!r.ok) throw Error((await r.json()).detail)
-    if (url === '/runs') $('start').reset()
     return await r.json()
   } catch (e) {
     warn(e.message + ' Check the reported state before retrying.')
@@ -627,7 +667,7 @@ async function post(url, body) {
       b.disabled = false;
       delete b.dataset.busy
     });
-    $('devices').dataset.last = '';
+
     await refresh()
   }
 }
@@ -640,19 +680,6 @@ document.addEventListener('click', e => {
     on
   })
 })
-$('start').onsubmit = e => {
-  e.preventDefault();
-  post('/runs', {
-    name: $('start').querySelector('input').value
-  }).then(result => {
-    if (result) {
-      $('filter').value = result.id;
-      pages = [];
-      refresh()
-    }
-  })
-}
-
 function turnPage() {
   document.querySelector('.scroll').scrollTop = 0;
   refresh()
