@@ -16,6 +16,14 @@ Envirolab lets students and technicians run repeatable, unloaded bench experimen
 - **Setting up a new bench?** Follow [Installation](docs/installation.md) for the Python environment, local network and credentials. Then [connect a controller](docs/devices.md).
 - **Exploring without hardware?** Run the [virtual bench tests](docs/installation.md#virtual-bench-tests). The browser test uses two simulated ESPHome controllers and a temporary database.
 
+## Prerequisites for a physical bench
+
+- A Linux computer with Python 3.12, `venv`, Git and a modern browser. Allow internet access for installation and the first firmware build.
+- A FireBeetle 2 ESP32-C5 on the IO Expansion Board V1.0, a USB-C data cable, and the [modules](docs/devices.md#choose-the-wiring) for your experiment. The current sequence editor requires at least one configured bench relay. Keep its outputs disconnected.
+- A Wi-Fi hotspot for the ESP32s. **For simultaneous Wi-Fi internet access on the reference setup, add a USB Wi-Fi adapter that supports Linux access point (AP) mode.** The built-in Wi-Fi stays on the internet connection. With wired internet, one AP-capable Wi-Fi adapter is sufficient.
+
+The portal runs locally without internet once configured. Home Assistant and Docker are optional. See the [setup checklist](docs/installation.md#prerequisites) for network checks, software and simulation requirements.
+
 ## How the pieces fit
 
 | You create | Example | What is saved |
