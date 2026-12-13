@@ -547,3 +547,18 @@ td:first-child {
   .sequenceTools select { flex-basis: 100%; order: -1 }
   .runSetup button { width: 100% }
 }
+
+.unloaded {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  font-size: 14px;
+}
+.unloaded input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: #087d72;
+  cursor: pointer;
+}

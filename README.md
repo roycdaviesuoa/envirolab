@@ -40,6 +40,49 @@ systemctl --user start envirolab
 systemctl --user status envirolab
 ```
 
+### Add a relay or sensor
+
+Add a relay by including [the relay package](esphome/packages/relay.yaml) again under the existing `packages:` block in the controller YAML. Give it a distinct name, ID and unused output. For example, a second active-high relay could use the following entry.
+
+```yaml
+  relay_2: !include
+    file: packages/relay.yaml
+    vars:
+      relay_id: relay_2
+      relay_name: Relay 2
+      relay_pin: GPIO4
+      active_low: "false"
+```
+
+Add the switch object ID to that controller's `bench_outputs` list in [nodes.json](portal/nodes.json), for example `["relay_1", "relay_2"]`. Restart the idle portal after changing this list. Create a new sequence to include the new relay. Existing versions keep their original outputs.
+
+For a sensor, add its ESPHome component and bus settings at the top level of the node YAML. This example uses an SHT31 on I²C. The portal discovers numeric sensors and binary inputs on reconnect without a `nodes.json` change.
+
+```yaml
+i2c:
+  sda: GPIO5
+  scl: GPIO6
+
+sensor:
+  - platform: sht3xd
+    address: 0x44
+    update_interval: 1s
+    temperature:
+      name: Air temperature
+      force_update: true
+    humidity:
+      name: Relative humidity
+      force_update: true
+```
+
+The example pins, address and polarity are illustrative. Check the board pinout, supply requirements and wiring first. Merge existing YAML sections instead of duplicating keys. Run the following commands from the project root. The final command replaces the device firmware. Verify the USB port, keep all outputs unloaded and finish active runs first.
+
+```sh
+.venv/bin/esphome config esphome/envirolab-01.yaml
+.venv/bin/esphome compile esphome/envirolab-01.yaml
+.venv/bin/esphome upload esphome/envirolab-01.yaml --device /dev/ttyACM0
+```
+
 ## Sequences and experiments
 
 A **sequence** is a reusable timing plan. Each **run** records one execution, the saved sequence version, start and end times, commands, device reports, sensor readings and outages.
@@ -47,8 +90,25 @@ A **sequence** is a reusable timing plan. Each **run** records one execution, th
 1. In **Sequences**, choose **New sequence**, enter a name and select **Seconds** or **Minutes**. Switching units preserves timing. Enter a **Run length** and select **Apply length** to resize all holds proportionally. The editor rounds to whole seconds and reserves at least one second per step. Up to 100 holds may total 24 hours. Switching delays add to elapsed time.
 2. Click a relay block to toggle it. Drag a divider to adjust neighbouring steps or move the cursor on the ruler and choose **Split step**. Use **Step settings** for exact durations. Sensor rows are read-only. Editing never sends relay commands.
 3. Select **Save sequence** to store a version. **Download JSON** exports the sequence without credentials or measurements. Use **Open file** to reload it. Matching plans reuse a local version. Save new or edited plans before running. Missing original relays prevent execution.
-4. In **Experiments**, choose a saved sequence and enter an optional run name. Check the read-only preview. With all loads disconnected and participating outputs reporting OFF, select **Start run**. The playhead pauses during switching and follows confirmed holds. The server requests OFF before ON at each transition and requests OFF on completion or Stop. Closing the page leaves the sequence running. Verify outputs independently after an interruption.
+4. In **Experiments**, choose a saved sequence and enter an optional run name. Check the read-only preview. With all loads physically disconnected and participating outputs reporting OFF, check **All relay loads are disconnected** and select **Start run**. The check lasts until the page reloads. The playhead pauses during switching and follows confirmed holds. The server requests OFF before ON at each transition and requests OFF on completion or Stop. Closing the page leaves the sequence running. Verify outputs independently after an interruption.
 5. Use **Recorded timeline** to select a run, inspect reports at the cursor, choose **Use for new run** or **Export CSV**. The unfiltered chart shows the last 15 minutes. The event table and CSV cover the full selection. Dashboard **Manual recording** creates a named interval without switching relays.
+
+## Local files
+
+Saving a sequence creates an importable JSON file in `data/sequences/`. Each run has a folder named with its ID and Auckland start date and time. For example,
+
+```text
+data/
+  sequences/bench-pulse-1-second-v001.json
+  experiments/2026-12-14/run-001-2026-12-14_10-02-29/
+    metadata.json
+    sequence.json
+    readings.csv
+```
+
+The portal writes metadata and a copy of the sequence at the start. Manual recordings have no sequence file. While the run is active, events go to SQLite. On completion, Stop or recovery after an interruption, the portal updates the metadata and writes the CSV in chronological order. Each row includes UTC `time` and Auckland `time_local` with milliseconds and offset. These are portal receipt times. The browser CSV download uses the same fields in newest-first order.
+
+The files are generated copies. Use **Open file** to import an edited sequence. Missing files are rebuilt from SQLite at startup. Git ignores the entire `data/` directory.
 
 The database lives at `portal/history.sqlite3`. Keep it backed up separately from Git. See [operations](docs/operations.md) for manual archiving, one-second sensor sampling and endurance checks.
 

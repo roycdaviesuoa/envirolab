@@ -155,3 +155,46 @@ class Bench(unittest.IsolatedAsyncioTestCase):
             ]:
                 path.write_text(json.dumps(dict(state=state, updated=stamp)))
                 self.assertEqual(p.endurance_status()["state"], expected)
+
+    async def test_archive_snapshot_and_recovery(self):
+        import csv
+        import json
+        from datetime import datetime
+
+        rid = await self.begin()
+        root = p.DB.parent / "data"
+        (folder,) = (root / "experiments").glob("*/*")
+        (sequence,) = (root / "sequences").glob("*.json")
+        self.assertEqual(sequence.read_bytes(), (folder / "sequence.json").read_bytes())
+        self.assertEqual(json.loads(sequence.read_text())["format"], "envirolab-experiment-v1")
+        self.assertEqual(json.loads((folder / "metadata.json").read_text())["status"], "Recording")
+        self.node.report(p.esp.SensorState(key=2, state=23.5))
+        await p.stop(rid)
+        meta = json.loads((folder / "metadata.json").read_text())
+        self.assertEqual(meta["status"], "Stopped")
+        self.assertEqual(meta["sequence_id"], 1)
+        self.assertIn(meta["start_local"][:10], folder.name)
+        with (folder / "readings.csv").open() as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual(meta["event_count"], len(rows))
+        self.assertTrue(any(r["kind"] == "Sensor" for r in rows))
+        for r in rows:
+            self.assertEqual(
+                datetime.fromisoformat(r["time"]), datetime.fromisoformat(r["time_local"])
+            )
+        original = (folder / "readings.csv").read_bytes()
+        (folder / "readings.csv").unlink()
+        self.assertTrue(p.archive.sync(p.DB))
+        self.assertEqual(original, (folder / "readings.csv").read_bytes())
+
+    async def test_manual_archive_and_version_names(self):
+        self.plan.name = "../../Test"
+        await p.save(self.plan)
+        await p.save(self.plan)
+        root = p.DB.parent / "data"
+        self.assertEqual(len(list((root / "sequences").glob("test-v*.json"))), 2)
+        await p.start(p.Run(name="Recording"))
+        await p.stop(1)
+        (folder,) = (root / "experiments").glob("*/*")
+        self.assertFalse((folder / "sequence.json").exists())
+        self.assertTrue((folder / "readings.csv").is_file())

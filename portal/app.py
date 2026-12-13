@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictBool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from portal import archive
 from portal.tracks import history
 
 HERE = Path(__file__).resolve().parent
@@ -249,6 +250,7 @@ async def lifespan(app):
         record("portal", "Gap", "Recorder", f"Restart · last event {previous['time']}")
     for r in db.execute("SELECT id FROM runs WHERE end IS NULL").fetchall():
         finish(r["id"], "Interrupted · verify outputs")
+    await asyncio.to_thread(archive.sync, DB)
     record("portal", "System", "Recorder", "Started")
     tasks = [asyncio.create_task(node.watch()) for node in nodes.values()]
     try:
@@ -385,6 +387,7 @@ def begin_run(name, experiment=None):
             record(n.name, "Gap", "Device", "Offline at start")
         for ch in n.channels.values():
             record(n.name, "Initial", ch["name"], ch["value"] or "Unknown", ch["unit"])
+    archive.sync(DB, run=rid)
     return rid
 
 
@@ -401,6 +404,7 @@ async def stop(rid: int):
     record("portal", "Run", run["name"], "Ended")
     with db:
         db.execute("UPDATE runs SET end=? WHERE id=?", (now(), rid))
+    await asyncio.to_thread(archive.sync, DB, run=rid)
     return {"ok": True}
 
 
@@ -468,6 +472,7 @@ async def save(plan: SequencePlan):
     validate_plan(plan)
     with db:
         cursor = db.execute("INSERT INTO experiments(plan) VALUES (?)", (plan.model_dump_json(),))
+    await asyncio.to_thread(archive.sync, DB, sequence=cursor.lastrowid)
     return {"id": cursor.lastrowid}
 
 
@@ -528,6 +533,7 @@ async def execute(plan, outputs, rid):
         finish(rid, result)
         progress = None
         notify_clock()
+        await asyncio.to_thread(archive.sync, DB, run=rid)
 
 
 @app.post("/sequences/{eid}/runs")
@@ -584,18 +590,8 @@ def export(run):
         cursor = events(conn, run)
         buf = io.StringIO()
         writer = csv.writer(buf)
-        writer.writerow([col[0] for col in cursor.description])
-        for row in cursor:
-            writer.writerow(
-                [
-                    "'" + x
-                    if isinstance(x, str)
-                    and x.lstrip().startswith(("=", "+", "@", "-"))
-                    and not x.replace(".", "", 1).lstrip("-").isdigit()
-                    else x
-                    for x in row
-                ]
-            )
+        for row in archive.csv_rows(cursor):
+            writer.writerow(row)
             yield buf.getvalue()
             buf.seek(0)
             buf.truncate()
@@ -606,7 +602,12 @@ def export(run):
 
 @app.get("/events.csv")
 async def download(run: int | None = None):
-    filename = f"envirolab-run-{run}.csv" if run is not None else "envirolab.csv"
+    filename = "envirolab.csv"
+    if run is not None:
+        row = db.execute("SELECT start FROM runs WHERE id=?", (run,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Unknown run")
+        filename = archive.run_name(run, row["start"]) + ".csv"
     return StreamingResponse(
         export(run),
         media_type="text/csv",

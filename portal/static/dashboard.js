@@ -2,6 +2,8 @@ const $ = id => document.getElementById(id),
   esc = v => String(v).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll(
     '"', '&quot;')
 const time = t => new Date(t).toLocaleString('en-NZ', {
+  year: 'numeric',
+  timeZone: 'Pacific/Auckland',
   day: '2-digit',
   month: 'short',
   hour: '2-digit',
@@ -231,7 +233,7 @@ async function showHistory(run) {
     recorded.update(data)
     const description = run ? 'Run #' + run.id + ' · ' + run.name : 'Last 15 minutes'
     recorded.el.querySelector('.hint').textContent = description + ' · From ' + time(data.start) +
-      ' · Reported states and readings. Drag the cursor to inspect values.'
+      ' NZ · Reported states and readings. Drag the cursor to inspect values.'
     $('runNote').textContent = run ? 'Run #' + run.id + (run.sequence_id ? ' · Sequence #' + run
       .sequence_id : ' · Manual') + ' · ' + time(run.start) + ' – ' + (run.end ? time(run.end) :
       'recording') : 'All events · Newest first'
@@ -364,7 +366,8 @@ function lock() {
   $('useSequence').href = loaded && !dirty && !pendingLength ? '/experiments?sequence=' + loaded : '/experiments'
   $('runName').disabled = activeRun
   $('selectedPlan').disabled = activeRun
-  $('play').disabled = !experimenting || activeRun || !loaded || !selection.every(k => outputs[k]?.off)
+  $('unloaded').disabled = activeRun
+  $('play').disabled = !$('unloaded').checked || !experimenting || activeRun || !loaded || !selection.every(k => outputs[k]?.off)
   $('save').disabled = !editing || pendingLength || !dirty || !selection.length
   $('draft').disabled = running
   $('library').disabled = running
@@ -490,20 +493,17 @@ $('save').onclick = async () => {
     warn('')
   }
 }
+$('unloaded').onchange = lock
 $('play').onclick = async () => {
-  if (!experimenting || !loaded || activeRun) return
-  if (confirm(
-      'Run this sequence on the unloaded bench? Confirm all relay outputs are physically disconnected from all loads.'
-      )) {
-    const result = await post('/sequences/' + loaded + '/runs', {
-      name: $('runName').value.trim(),
-      unloaded: true
-    })
-    if (result) {
-      $('filter').value = result.id;
-      pages = [];
-      refresh()
-    }
+  if (!experimenting || !loaded || activeRun || !$('unloaded').checked) return
+  const result = await post('/sequences/' + loaded + '/runs', {
+    name: $('runName').value.trim(),
+    unloaded: $('unloaded').checked
+  })
+  if (result) {
+    $('filter').value = result.id
+    pages = []
+    refresh()
   }
 }
 
@@ -569,7 +569,7 @@ async function refresh() {
     if (editing) return
     const selected = $('filter').value
     set('filter', '<option value="">All events</option>' + runs.map(r =>
-      `<option value="${r.id}">#${r.id} · ${esc(r.name)} · ${time(r.start)}</option>`).join(''))
+      `<option value="${r.id}">#${r.id} · ${time(r.start)} · ${esc(r.name)}</option>`).join(''))
     $('filter').value = selected
     $('csv').href = '/events.csv' + query
     const run = runs.find(r => r.id == selected)

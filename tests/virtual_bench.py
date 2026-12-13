@@ -94,7 +94,13 @@ async def main():
                 page.set_default_timeout(15000)
                 errors = []
                 page.on("pageerror", lambda e: errors.append(str(e)))
-                page.on("dialog", lambda d: asyncio.create_task(d.accept()))
+                dialogs = []
+
+                async def on_dialog(dialog):
+                    dialogs.append(dialog.message)
+                    await dialog.accept()
+
+                page.on("dialog", on_dialog)
                 await page.goto(origin + "/sequences")
                 await page.wait_for_function(
                     "document.querySelectorAll('.checks input').length===4"
@@ -140,6 +146,8 @@ async def main():
                 await page.select_option("#library", "1")
                 assert not await page.locator("#play").is_visible()
                 await page.click("#useSequence")
+                assert await page.locator("#play").is_disabled()
+                await page.check("#unloaded")
                 await page.wait_for_selector("#play:enabled")
                 assert not await page.locator("#save").is_visible()
                 assert not await page.locator("#runPreview button.clip").count()
@@ -224,6 +232,7 @@ async def main():
                     "#events"
                 ) or "+0.00" in await page.inner_text("#events")
                 assert not errors, errors
+                assert not dialogs, dialogs
                 print("Passed Stop, disconnect, disabled controls, reconnect, gap and CSV checks")
                 await browser.close()
         finally:
