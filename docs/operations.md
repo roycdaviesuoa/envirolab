@@ -1,6 +1,6 @@
 # Bench operations
 
-Run commands from the repository root. See the [setup guide](../README.md) for installation.
+Run commands from the repository root. See the [setup guide](installation.md) for installation.
 
 ## Acquisition and archiving
 

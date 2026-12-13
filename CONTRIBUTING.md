@@ -17,7 +17,7 @@ PYTHONPATH=. python tests/day_history.py
 g++ -std=c++17 tests/gesture.cpp -o .venv/test-gesture && .venv/test-gesture
 ```
 
-For dashboard or sequencing changes, also run the [virtual bench test](README.md#virtual-bench-tests). For ESPHome changes, validate and compile the affected configurations. Keep physical tests limited to unloaded outputs. Do not connect gas valves.
+For dashboard or sequencing changes, also run the [virtual bench test](docs/installation.md#virtual-bench-tests). For ESPHome changes, validate and compile the affected configurations. Keep physical tests limited to unloaded outputs. Do not connect gas valves.
 
 ## Submit a change
 
