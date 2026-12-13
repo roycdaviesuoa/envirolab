@@ -1,14 +1,24 @@
 # Envirolab
 
+[![Bench checks](https://github.com/roycdaviesuoa/envirolab/actions/workflows/checks.yml/badge.svg)](https://github.com/roycdaviesuoa/envirolab/actions/workflows/checks.yml) · [MIT licence](LICENSE) · [Contributing](CONTRIBUTING.md)
+
 Envirolab is a local experiment editor and recorder for ESPHome controllers. Build a sequence once, run it on different occasions, and compare relay reports with sensor readings on a shared timeline. The portal uses the encrypted ESPHome API and stores data in SQLite. Each controller retains its own web page. Home Assistant is optional.
 
 > **Unloaded bench use only.** Disconnect all loads, including gas valves. An ESPHome report cannot establish physical contact or valve position. Software Stop requests OFF, but a loss of power, connectivity or service can leave an output energised. Review the [bench limits and outstanding checks](PLAN.md) before using hardware.
 
+## What you can do
+
+- Assign sensors, relays and indicators to FireBeetle 2 ESP32-C5 boards in [Admin](#admin-device-setup).
+- Design timed sequences and sensor conditions, then repeat a named experiment across multiple runs.
+- Compare live and recorded readings, export timestamped CSV files and take a personal workspace backup to another computer.
+
 ## Start here
 
-Use Python 3.12 on Linux. From the repository root, create the environment and install the pinned application dependencies.
+Use Python 3.12 on Linux. Clone the project, create a virtual environment and install the pinned application dependencies.
 
 ```sh
+git clone https://github.com/roycdaviesuoa/envirolab.git
+cd envirolab
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 ```
@@ -166,7 +176,7 @@ Run `sudo docker compose -f homeassistant/compose.yaml up -d`. Open [Home Assist
 
 ## Contributing
 
-Read [AGENTS.md](AGENTS.md) for project structure, testing and pull requests. Keep secrets, private experiment exports, database files and raw bench records out of commits.
+See [Contributing](CONTRIBUTING.md) for checks and pull requests. Read [Security and privacy](SECURITY.md) before sharing a report. Keep secrets, private experiment exports, database files and raw bench records out of commits.
 
 ## Bench indicator
 
