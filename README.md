@@ -153,3 +153,16 @@ Run `sudo docker compose -f homeassistant/compose.yaml up -d`. Open [Home Assist
 ## Contributing
 
 Read [AGENTS.md](AGENTS.md) for project structure, testing and pull requests. Keep secrets, private experiment exports, database files and raw bench records out of commits.
+
+## Bench indicator
+
+The [Gravity DFR0605](https://wiki.dfrobot.com/dfr0605/) on GPIO6 uses a single internal WS2812 pixel. The portal sends an [ESPHome user-defined action](https://esphome.io/components/api/) over the encrypted connection. Status changes never command the relay.
+
+| Colour | Meaning |
+| --- | --- |
+| Green | Idle, relay reports OFF |
+| Blue | Experiment running, including steps with all relays OFF |
+| Violet | Relay reports ON while idle |
+| Amber | Starting, missing relay state or no portal update for four seconds |
+
+The light is an activity indicator. It cannot confirm physical contact position.

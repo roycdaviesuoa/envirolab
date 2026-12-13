@@ -246,3 +246,15 @@ class Bench(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(p.sequence, 1)
         self.assertIn("Limit met", "".join(p.export(rid)))
         self.assertEqual(self.node.channels["0-Relay-1"]["value"], "OFF")
+
+    async def test_indicator(self):
+        self.assertEqual(self.node.indicator_mode(), 1)
+        self.switch_command(1, True)
+        self.assertEqual(self.node.indicator_mode(), 3)
+        self.switch_command(1, False)
+        rid = await self.begin()
+        self.assertEqual(self.node.indicator_mode(), 2)
+        await p.stop(rid)
+        self.assertEqual(self.node.indicator_mode(), 1)
+        self.node.offline()
+        self.assertEqual(self.node.indicator_mode(), 0)

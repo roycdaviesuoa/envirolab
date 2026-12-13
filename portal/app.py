@@ -216,6 +216,14 @@ class Node:
         finally:
             self.pending.pop(uid, None)
 
+    def indicator_mode(self):
+        reports = [ch["value"] for ch in self.channels.values() if ch["kind"] == "Relay"]
+        if not self.client or None in reports or len(reports) < len(self.cfg["bench_outputs"]):
+            return 0
+        if progress:
+            return 2
+        return 3 if "ON" in reports else 1
+
     async def watch(self):
         while True:
             client = esp.APIClient(
@@ -232,7 +240,18 @@ class Node:
 
             try:
                 await client.connect(on_stop=stopped, login=True, log_errors=False)
-                entities, _ = await client.list_entities_services()
+                entities, services = await client.list_entities_services()
+                indicator = next(
+                    (
+                        s
+                        for s in services
+                        if s.name == "envirolab_status"
+                        and len(s.args) == 1
+                        and s.args[0].name == "mode"
+                        and s.args[0].type == esp.UserServiceArgType.INT
+                    ),
+                    None,
+                )
                 self.discover(entities)
                 self.client = client
                 if self.offline_since:
@@ -245,9 +264,22 @@ class Node:
                     if ch["kind"] == "Sensor"
                 }
                 client.subscribe_states(self.report)
+                previous = None
+                renew = 0
                 while not lost.is_set():
+                    if indicator:
+                        mode = self.indicator_mode()
+                        clock = asyncio.get_running_loop().time()
+                        if mode != previous or clock >= renew:
+                            try:
+                                await client.execute_service(indicator, {"mode": mode})
+                            except Exception:
+                                log.warning("Indicator unavailable for %s", self.name)
+                                indicator = None
+                            previous = mode
+                            renew = clock + 1
                     try:
-                        await asyncio.wait_for(lost.wait(), 1)
+                        await asyncio.wait_for(lost.wait(), 0.25 if indicator else 1)
                     except TimeoutError:
                         self.check_samples()
             except Exception as exc:

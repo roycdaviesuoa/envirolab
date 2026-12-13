@@ -1,0 +1,51 @@
+# One Gravity DFR0605. This internal indicator has no relay actions.
+light:
+  - platform: esp32_rmt_led_strip
+    id: bench_pixel
+    internal: true
+    pin: GPIO6
+    chipset: WS2812
+    channel_colors: GRB
+    num_leds: 1
+    default_transition_length: 0s
+    restore_mode: ALWAYS_OFF
+
+globals:
+  - id: bench_state
+    type: int
+    initial_value: '0'
+  - id: bench_seen
+    type: uint32_t
+    initial_value: '0'
+  - id: shown_state
+    type: int
+    initial_value: '-1'
+
+api:
+  actions:
+    - action: envirolab_status
+      variables:
+        mode: int
+      then:
+        - lambda: |-
+            id(bench_seen) = millis();
+            id(bench_state) = mode;
+
+interval:
+  - interval: 250ms
+    then:
+      - lambda: |-
+          if (millis() - id(bench_seen) > 4000) id(bench_state) = 0;
+          const int state = id(bench_state);
+          if (state == id(shown_state)) return;
+          id(shown_state) = state;
+          auto pixel = id(bench_pixel).turn_on();
+          pixel.set_brightness(0.40f);
+          switch (state) {
+            case 1: pixel.set_rgb(0, 1, 0); break;
+            case 2: pixel.set_rgb(0, 0.4f, 1); break;
+            case 3: pixel.set_rgb(0.85f, 0, 1); break;
+            default: pixel.set_rgb(1, 0.65f, 0); break;
+          }
+          pixel.perform();
+          ESP_LOGI("bench", "Indicator state %d", state);

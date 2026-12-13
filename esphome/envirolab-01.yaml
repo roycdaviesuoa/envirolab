@@ -10,6 +10,7 @@ esp32:
 
 packages:
   common: !include packages/common.yaml
+  indicator: !include packages/status-led.yaml
   relay_1: !include
     file: packages/relay.yaml
     vars:
