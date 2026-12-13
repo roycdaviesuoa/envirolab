@@ -20,7 +20,7 @@ Envirolab lets students and technicians run repeatable, unloaded bench experimen
 
 ![An ESP32 on an expansion board between two unloaded relays on the left and gesture and humidity sensors on the right](docs/images/bench.png)
 
-*AI-generated example of a teaching bench. The relay output terminals are empty. For actual connections, follow the [wiring guide](docs/devices.md#choose-the-wiring).*
+*AI-generated illustration based on DFRobot photos of the [FireBeetle 2 ESP32-C5](https://www.dfrobot.com/product-2976.html), [IO expansion kit](https://www.dfrobot.com/product-2977.html) and [Gravity relay](https://www.dfrobot.com/product-64.html). The sensors and cable positions are illustrative. For actual connections, follow the [wiring guide](docs/devices.md#choose-the-wiring).*
 
 - A Linux computer with Python 3.12, `venv`, Git and a modern browser. Allow internet access for installation and the first firmware build.
 - A FireBeetle 2 ESP32-C5 on the IO Expansion Board V1.0, a USB-C data cable, and the [modules](docs/devices.md#choose-the-wiring) for your experiment. The current sequence editor requires at least one configured bench relay. Keep its outputs disconnected.
