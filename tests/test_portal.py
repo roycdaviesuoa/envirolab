@@ -275,3 +275,68 @@ class Bench(unittest.IsolatedAsyncioTestCase):
             ["Touch 5", "Touch 2", "Touch 2", "Right"],
         )
         self.assertIn("Gesture,GPIO9,Touch 2", "".join(p.export(None)))
+
+    async def test_separate_gesture_events(self):
+        self.node.discover(
+            [
+                p.esp.SwitchInfo(key=1, object_id="relay", name="Relay"),
+                p.esp.SensorInfo(
+                    key=2, name="Received gesture and touch events", unit_of_measurement="events/s"
+                ),
+                p.esp.EventInfo(
+                    key=3, name="Gesture event", event_types=["Left", "Right", "Touch 1"]
+                ),
+            ]
+        )
+        self.switch_command(1, False)
+        self.node.report(p.esp.SensorState(key=2, state=0))
+        off = "Left"
+        rule = p.GestureRule(
+            mode="gesture",
+            sensor="test/0-Sensor-2",
+            unit="events/s",
+            activate="Right",
+            deactivate=off,
+        )
+        self.plan.steps[0].condition = rule
+
+        def send(label):
+            self.node.report(p.esp.Event(key=3, event_type=label))
+
+        async def expect(value):
+            await asyncio.sleep(0.12)
+            self.assertEqual(self.node.channels["0-Relay-1"]["value"], value)
+
+        send("Right")
+        eid = (await p.save(self.plan))["id"]
+        rid = (await p.run_experiment(eid, p.BenchConfirmation(unloaded=True)))["id"]
+        await expect("OFF")
+        send("Right")
+        await expect("ON")
+        send("Right")
+        send("Touch 1")
+        await expect("ON")
+        send(off)
+        await expect("OFF")
+        send("Right")
+        send(off)
+        await expect("OFF")
+        send("Right")
+        await expect("ON")
+        await p.stop(rid)
+        await expect("OFF")
+        self.assertEqual(
+            [
+                e["value"]
+                for e in reversed((await p.status(rid))["events"])
+                if e["kind"] == "Request"
+            ],
+            ["ON", "OFF", "ON", "OFF"],
+        )
+        rule.deactivate = "Right"
+        with self.assertRaises(p.HTTPException):
+            await p.save(self.plan)
+        rule.deactivate = "Left"
+        self.node.last_sample["0-Sensor-2"] -= 5
+        with self.assertRaises(p.HTTPException):
+            await p.run_experiment(eid, p.BenchConfirmation(unloaded=True))

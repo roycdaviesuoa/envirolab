@@ -140,26 +140,44 @@ let sensors = [],
 planned.el.querySelector('.hint').textContent = experimenting ? 'Read-only sequence. The cursor follows confirmed holds and pauses during switching.' :
   'Click a relay block to toggle it. Drag a divider to adjust timing. Click the ruler to move the cursor or split a step.'
 
+const eventFormat='envirolab-experiment-v4'
+let gestureNames=[]
 const sampleFormat='envirolab-experiment-v3'
 const ruleFormat = 'envirolab-experiment-v2'
 let readings = new Map(), supported = false
 const sensorLabel = s => s.node + ' / ' + s.name
 const matchesSensor = (s, r) => s.kind === 'Sensor' && s.id === r.sensor && s.unit === r.unit
-const ruleReady = r => !r || supported && sensors.some(s => matchesSensor(s, r)) && readings.has(r.sensor)
-const validRule = r => r && ['while','advance'].includes(r.mode) &&
-  ['above','below'].includes(r.operator) && Number.isFinite(r.limit) &&
+const ruleReady = r => !r || supported && sensors.some(s => matchesSensor(s, r) &&
+  (r.mode!=='gesture' || s.gestures?.includes(r.activate) && s.gestures.includes(r.deactivate))) && readings.has(r.sensor)
+const validRule = r => r && (r.mode==='gesture'
+  ? gestureNames.includes(r.activate) && gestureNames.includes(r.deactivate) && r.activate!==r.deactivate
+  : ['while','advance'].includes(r.mode) && ['above','below'].includes(r.operator) && Number.isFinite(r.limit)) &&
   typeof r.sensor === 'string' && !!r.sensor && typeof r.unit === 'string' &&
   Object.keys(r).length === 5
 
 function ruleControls(r, i) {
   const available = sensors.filter(s => s.kind === 'Sensor')
+  const sources = available.filter(s=>s.gestures?.length>=2)
   const disabled = !supported || !available.length
   const select = (field, title, options) =>
     `<select data-field="${field}" aria-label="Step ${i+1} ${title}">${options.map(([value,text]) =>
       `<option value="${esc(value)}" ${value===(r?.[field] ?? '')?'selected':''}
         ${disabled && field==='mode' && value?'disabled':''}>${esc(text)}</option>`).join('')}</select>`
-  const mode = select('mode','action',[['','Timed'],['while','Relays on while'],['advance','End step when']])
+  const modes=[['','Timed'],['while','Relays on while'],['advance','End step when']]
+  if (sources.length || r?.mode==='gesture') modes.push(['gesture','Gesture ON/OFF'])
+  const mode = select('mode','action',modes)
   if (!r) return mode
+  if (r.mode==='gesture') {
+    const options=sources.map(s=>[s.id,s.node])
+    const selected=sources.find(s=>matchesSensor(s,r))
+    if (!selected) options.unshift([r.sensor,'Unavailable · '+r.sensor])
+    const events=(selected?.gestures || gestureNames).map(name=>[name,name])
+    const hint=r.activate===r.deactivate ? 'Choose different events.' :
+      'Checked relays start OFF and reset when this step ends.'
+    return mode + select('sensor','gesture controller',options) +
+      '<label>ON '+select('activate','ON event',events)+'</label>' +
+      '<label>OFF '+select('deactivate','OFF event',events)+'</label><small>'+hint+'</small>'
+  }
   const choices = available.map(s => [s.id,sensorLabel(s)])
   if (!available.some(s => matchesSensor(s,r))) {
     choices.unshift([r.sensor,'Unavailable · '+r.sensor])
@@ -177,6 +195,7 @@ function showRules() {
     const cadence='Step '+(i+1)+(same?'':' · Average every '+duration(steps[i].interval||1))
     if (!r) return same ? '' : '<p>'+cadence+'</p>'
     const sensor = sensors.find(s => matchesSensor(s,r))
+    if (r.mode==='gesture') return `<p>${cadence} · ${esc(sensor?.node || r.sensor)} · ON with <b>${esc(r.activate)}</b> · OFF with <b>${esc(r.deactivate)}</b> · ${ruleReady(r)?'Starts OFF':'Events unavailable'}</p>`
     const action = r.mode==='while' ? 'Checked relays on while' : 'End step when'
     const reading = ruleReady(r) ? readings.get(r.sensor)+' '+r.unit : 'Reading unavailable'
     return `<p>${cadence} · ${action} ${esc(sensor ? sensorLabel(sensor) : r.sensor)}
@@ -261,7 +280,7 @@ function preview() {
     node: outputs[key]?.node || key.split('/')[0],
     name: outputs[key]?.name || key,
     kind: 'Relay',
-    points: steps.map((s, i) => [boundaries[i], s.on.includes(key) ? (s.condition?.mode === 'while' ? 'IF' : 'ON') : 'OFF'])
+    points: steps.map((s, i) => [boundaries[i], s.on.includes(key) ? (['while','gesture'].includes(s.condition?.mode) ? 'IF' : 'ON') : 'OFF'])
   }))
   planned.update({
     length,
@@ -376,7 +395,7 @@ $('download').onclick = () => {
   const plan = catalog.find(c => c.id == loaded)
   if (!plan || dirty) return
   const file = {
-    format: plan.steps.some(s=>s.interval) ? sampleFormat : plan.steps.some(s=>s.condition) ? ruleFormat : fileFormat,
+    format: plan.steps.some(s=>s.condition?.mode==='gesture') ? eventFormat : plan.steps.some(s=>s.interval) ? sampleFormat : plan.steps.some(s=>s.condition) ? ruleFormat : fileFormat,
     name: plan.name,
     outputs: plan.outputs,
     steps: plan.steps
@@ -399,14 +418,14 @@ $('file').onchange = async e => {
     if (file.size > 1000000) throw Error('File exceeds 1 MB.')
     const plan = JSON.parse(await file.text())
     const keys = plan.outputs
-    if (![fileFormat,ruleFormat,sampleFormat].includes(plan.format) || typeof plan.name !== 'string' || !plan.name.trim() || plan.name
+    if (![fileFormat,ruleFormat,sampleFormat,eventFormat].includes(plan.format) || typeof plan.name !== 'string' || !plan.name.trim() || plan.name
       .length > 80 ||
       !Array.isArray(keys) || !keys.length || keys.length > 32 || new Set(keys).size !== keys.length ||
       !keys.every(k => typeof k === 'string' && k.length < 200) ||
       !Array.isArray(plan.steps) || !plan.steps.length || plan.steps.length > 100 ||
       plan.steps.some(s => Object.keys(s).some(k=>!['interval','condition','seconds','on'].includes(k)) ||
-        (s.interval !== undefined && (plan.format!==sampleFormat || !Number.isInteger(s.interval) || s.interval<1 || s.interval>86400)) ||
-        (s.condition !== undefined && (plan.format === fileFormat || !validRule(s.condition))) ||
+        (s.interval !== undefined && (![sampleFormat,eventFormat].includes(plan.format) || !Number.isInteger(s.interval) || s.interval<1 || s.interval>86400)) ||
+        (s.condition !== undefined && (plan.format === fileFormat || s.condition?.mode==='gesture' && plan.format!==eventFormat || !validRule(s.condition))) ||
         !Number.isInteger(s.seconds) || s.seconds < 1 || !Array.isArray(s.on) ||
         !s.on.every(k => keys.includes(k)) || new Set(s.on).size !== s.on.length) ||
       plan.steps.reduce((a, b) => a + b.seconds, 0) > 86400) throw Error('Invalid Envirolab sequence.')
@@ -498,7 +517,7 @@ function lock() {
   if (experimenting) showRules()
   $('play').disabled = backingUp || (person && !studyId) || !$('studyForm').hidden || !steps.every(s=>ruleReady(s.condition)) || !experimenting || running || !loaded || !selection.every(k => outputs[k]?.off)
   $('save').disabled = steps.some(s=>s.condition && (!supported || !validRule(s.condition) ||
-    s.condition.mode==='while' && !s.on.length)) || !editing || pendingLength || !dirty || !selection.length
+    s.condition.mode!=='advance' && !s.on.length)) || !editing || pendingLength || !dirty || !selection.length
   $('draft').disabled = running
   $('library').disabled = running
   $('new').disabled = running
@@ -513,6 +532,7 @@ function editor(data) {
   catalog = data.sequences
   const last = running
   running = !!data.progress
+  gestureNames=data.gesture_names || []
   supported = data.sensor_conditions
   readings.clear()
   for (const n of data.nodes) for (const c of n.channels) {
@@ -521,6 +541,7 @@ function editor(data) {
   const nextSensors = data.nodes.flatMap(n => n.channels.filter(c => ['Input', 'Sensor'].includes(c.kind))
     .map(c => ({
       id: n.name+'/'+c.uid,
+      gestures:c.gestures,
       node: n.label,
       name: c.name,
       kind: c.kind,
@@ -619,14 +640,17 @@ $('steps').oninput = e => {
   if (field) {
     const value = e.target.value
     if (field === 'mode' && !value) delete s.condition
-    else if (field === 'mode' && !s.condition) {
+    else if (field==='mode' && value==='gesture') {
+      const source=sensors.find(s=>s.gestures?.length>=2)
+      s.condition={mode:value,sensor:source.id,unit:source.unit,activate:source.gestures[0],deactivate:source.gestures[1]}
+    } else if (field === 'mode' && (!s.condition || s.condition.mode==='gesture')) {
       const sensor = sensors.find(s=>s.kind==='Sensor')
       s.condition = {mode:value,sensor:sensor.id,unit:sensor.unit,operator:'above',limit:null}
     } else {
       s.condition[field] = field==='limit' ? (value ? Number(value) : null) : value
       if (field==='sensor') {
         s.condition.unit = sensors.find(s=>s.id===value).unit
-        s.condition.limit = null
+        if (s.condition.mode!=='gesture') s.condition.limit = null
       }
     }
     if (field!=='limit') el.querySelector('.rule').innerHTML = ruleControls(s.condition,Number(el.dataset.i))

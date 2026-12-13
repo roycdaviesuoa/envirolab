@@ -56,6 +56,8 @@ def portable(plan):
     version = 2 if any(s.get("condition") for s in data["steps"]) else 1
     if any(s.get("interval") for s in data["steps"]):
         version = 3
+    if any((s.get("condition") or {}).get("mode") == "gesture" for s in data["steps"]):
+        version = 4
     return {"format": f"envirolab-experiment-v{version}", **data}
 
 

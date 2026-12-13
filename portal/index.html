@@ -35,6 +35,7 @@
 <p id="resizeHint">Resizes all steps proportionally, rounded to whole seconds.</p>
 <div id="preview"></div>
 <details id="stepsPanel" open><summary>Step settings</summary><p class="foot" id="sensorHint" hidden>Connect a numeric sensor to enable sensor rules.</p><p class="foot">Save one average per sensor for each interval. Rules use live readings.</p><details id="ruleHelp"><summary>How to use a sensor condition</summary>
+<p>Choose <b>Gesture ON/OFF</b> for two separate events. Check a relay, then pick one event for ON and another for OFF. It starts OFF and resets at the step boundary.</p>
 <p>Change <b>Timed</b> to <b>End step when</b> to advance early, or <b>Relays on while</b> to control the checked relays. Choose the sensor, comparison and limit.</p>
 <p>For example, use <b>Received gesture and touch events</b> above <b>0</b> to respond to any gesture or touch. This uses the latest one-second count. The averaging interval only affects recorded data.</p></details><div id="steps"></div></details>
 <div class="row"><button id="add">+ Add step</button><strong id="duration"></strong></div>

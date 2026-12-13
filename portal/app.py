@@ -115,6 +115,9 @@ class Node:
         self.name = cfg["name"]
         self.client = None
         self.channels = {}
+        self.gesture_source = None
+        self.gesture_index = 0
+        self.gesture_order = {}
         self.pending = {}
         self.last_sample = {}
         self.stale = set()
@@ -160,6 +163,11 @@ class Node:
 
     def discover(self, entities):
         self.channels.clear()
+        self.gesture_source = next(
+            (e for e in entities if isinstance(e, esp.EventInfo) and e.name == "Gesture event"),
+            None,
+        )
+        self.gesture_order.clear()
         for info in entities:
             if type(info) not in TYPES:
                 continue
@@ -177,7 +185,31 @@ class Node:
                 device=info.device_id,
             )
 
+        if self.gesture_source:
+            for ch in self.channels.values():
+                if (
+                    ch["device"] == self.gesture_source.device_id
+                    and ch["kind"] == "Sensor"
+                    and ch["name"] == "Received gesture and touch events"
+                ):
+                    ch["gestures"] = [
+                        v for v in self.gesture_source.event_types if v in GESTURES.values()
+                    ]
+
     def report(self, state):
+        if isinstance(state, esp.Event):
+            source = self.gesture_source
+            if (
+                source
+                and state.device_id == source.device_id
+                and state.key == source.key
+                and state.event_type in source.event_types
+                and state.event_type in GESTURES.values()
+            ):
+                self.gesture_index += 1
+                self.gesture_order[state.event_type] = self.gesture_index
+                record(self.name, "Gesture", source.name, state.event_type)
+            return
         for kind, cls in TYPES.values():
             if isinstance(state, cls):
                 break
@@ -289,7 +321,7 @@ class Node:
                     if ch["kind"] == "Sensor"
                 }
                 client.subscribe_states(self.report)
-                if self.has_gestures:
+                if self.has_gestures and not self.gesture_source:
                     client.subscribe_logs(
                         self.gesture_log, log_level=esp.LogLevel.LOG_LEVEL_INFO, dump_config=False
                     )
@@ -462,6 +494,7 @@ async def status(run: int | None = None, before: int | None = None, person: int 
             for r in db.execute("SELECT * FROM studies WHERE person=? ORDER BY id DESC", (person,))
         ],
         sensor_conditions=True,
+        gesture_names=list(GESTURES.values()),
         endurance=endurance_status(),
         sequences=[
             dict(id=r["id"], **json.loads(r["plan"]))
@@ -529,14 +562,11 @@ async def stop(rid: int):
     raise HTTPException(409, "Run is not active")
 
 
-class Condition(BaseModel, extra="forbid"):
-    mode: Literal["while", "advance"]
+class SensorRule(BaseModel, extra="forbid"):
     sensor: str = Field(min_length=1, max_length=200)
     unit: str
-    operator: Literal["above", "below"]
-    limit: float = Field(strict=True, allow_inf_nan=False)
 
-    def evaluate(self):
+    def source(self):
         name, _, uid = self.sensor.partition("/")
         node = nodes.get(name)
         ch = node.channels.get(uid) if node and node.client else None
@@ -551,13 +581,49 @@ class Condition(BaseModel, extra="forbid"):
             raise HTTPException(
                 409, f"Fresh sensor reading required for {self.sensor} ({self.unit})"
             )
+        return node, ch
+
+
+class Condition(SensorRule):
+    mode: Literal["while", "advance"]
+    operator: Literal["above", "below"]
+    limit: float = Field(strict=True, allow_inf_nan=False)
+
+    def describe(self):
+        return f"{self.sensor} {self.operator} {self.limit:g} {self.unit}"
+
+    def evaluate(self, armed=None):
+        _, ch = self.source()
         value = float(ch["value"])
         return value > self.limit if self.operator == "above" else value < self.limit
 
 
+class GestureRule(SensorRule):
+    mode: Literal["gesture"]
+    activate: str
+    deactivate: str
+
+    def describe(self):
+        return f"{self.sensor} ON {self.activate} · OFF {self.deactivate}"
+
+    def evaluate(self, armed=None):
+        node, ch = self.source()
+        if not {self.activate, self.deactivate}.issubset(ch.get("gestures", [])):
+            raise HTTPException(409, "Gesture events unavailable on this controller")
+        if armed is None:
+            return False
+        client, baseline = armed
+        if client is not node.client:
+            raise HTTPException(409, "Gesture controller reconnected")
+        # The most recent matching event wins. Ignore all events before this hold.
+        return node.gesture_order.get(self.activate, 0) > max(
+            baseline, node.gesture_order.get(self.deactivate, 0)
+        )
+
+
 class Step(BaseModel, extra="forbid"):
     interval: int | None = Field(default=None, strict=True, ge=1, le=86400)
-    condition: Condition | None = None
+    condition: Condition | GestureRule | None = None
     seconds: int = Field(strict=True, ge=1, le=MAX_SECONDS)
     on: list[str]
 
@@ -608,10 +674,20 @@ async def run_clock(rid: int):
 
 
 def validate_plan(plan):
+    for step in plan.steps:
+        rule = step.condition
+        if isinstance(rule, GestureRule) and (
+            rule.activate == rule.deactivate
+            or not {rule.activate, rule.deactivate}.issubset(GESTURES.values())
+        ):
+            raise HTTPException(422, "Choose different ON and OFF events")
     if (
         not plan.name.strip()
         or len(set(plan.outputs)) != len(plan.outputs)
-        or any(s.condition and s.condition.mode == "while" and not s.on for s in plan.steps)
+        or any(
+            s.condition and s.condition.mode in ("while", "gesture") and not s.on
+            for s in plan.steps
+        )
         or any(set(s.on) - set(plan.outputs) for s in plan.steps)
         or sum(s.seconds for s in plan.steps) > MAX_SECONDS
     ):
@@ -734,6 +810,7 @@ async def execute(plan, outputs, rid):
             notify_clock()
             record("portal", "Step", str(index), f"{step.seconds} s")
             rule = step.condition
+            armed = None
             deadline = None
             active = None
             matched = None
@@ -747,14 +824,14 @@ async def execute(plan, outputs, rid):
                         if not node.client or node.channels[uid]["value"] != expected:
                             raise RuntimeError("Lost device or unexpected output")
                 if rule:
-                    current = rule.evaluate()
+                    current = rule.evaluate(armed)
                     if current != matched:
                         matched = current
                         record(
                             "portal",
                             "Condition",
                             str(index),
-                            f"{rule.sensor} {rule.operator} {rule.limit:g} {rule.unit} · {matched} · {rule.mode}",
+                            f"{rule.describe()} · {matched} · {rule.mode}",
                         )
                     if rule.mode == "advance" and matched:
                         record("portal", "Advance", str(index), "Limit met")
@@ -763,7 +840,9 @@ async def execute(plan, outputs, rid):
                     if rule and rule.mode == "advance":
                         record("portal", "Advance", str(index), "Time limit")
                     break
-                desired = [] if rule and rule.mode == "while" and not matched else step.on
+                desired = (
+                    [] if rule and rule.mode in ("while", "gesture") and not matched else step.on
+                )
                 if active != desired:
                     # Always clear unselected outputs before requesting ON.
                     for target in (False, True):
@@ -773,7 +852,7 @@ async def execute(plan, outputs, rid):
                                     target
                                     and rule
                                     and (
-                                        rule.evaluate() != matched
+                                        rule.evaluate(armed) != matched
                                         or deadline is not None
                                         and loop.time() >= deadline
                                     )
@@ -782,6 +861,9 @@ async def execute(plan, outputs, rid):
                                 await node.command(uid, target)
                     active = desired
                     if deadline is None:
+                        if isinstance(rule, GestureRule):
+                            sensor_node, _ = rule.source()
+                            armed = (sensor_node.client, sensor_node.gesture_index)
                         start = loop.time()
                         deadline = start + step.seconds
                         channels = [
@@ -794,7 +876,12 @@ async def execute(plan, outputs, rid):
                         progress.update(phase="Holding", deadline=deadline, position=offset)
                         notify_clock()
                     continue
-                await asyncio.sleep(min(0.2, max(0, deadline - loop.time())))
+                await asyncio.sleep(min(0.05 if armed else 0.2, max(0, deadline - loop.time())))
+            if armed and active:
+                # Do not carry an ON latch across step boundaries.
+                for key in active:
+                    node, uid = outputs[key]
+                    await node.command(uid, False)
     except asyncio.CancelledError:
         result = "Stopped"
     except HTTPException as exc:

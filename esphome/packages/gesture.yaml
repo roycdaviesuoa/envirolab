@@ -16,6 +16,24 @@ globals:
     type: int
     initial_value: '0'
 
+event:
+  - platform: template
+    name: Gesture event
+    id: gesture_event
+    event_types:
+      - Right
+      - Left
+      - Back
+      - Forward
+      - Pull up
+      - Pull down
+      - Hand removed
+      - Touch 1
+      - Touch 2
+      - Touch 3
+      - Touch 4
+      - Touch 5
+
 binary_sensor:
   - platform: template
     name: Gesture or touch
@@ -45,6 +63,8 @@ interval:
             for (int i = 0; i < 64 && port->available() && port->read_byte(&byte); ++i) {
               const auto code = readers[index].feed(byte);
               if (!code) continue;
+              const auto index_in_list = code < 8 ? code - 1 : 7 + code - 0x21;
+              id(gesture_event).trigger(id(gesture_event).get_event_type(index_in_list));
               ++id(frame_count);
               last = millis();
               seen = true;
