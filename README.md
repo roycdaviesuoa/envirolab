@@ -18,7 +18,7 @@ Envirolab lets students and technicians run repeatable, unloaded bench experimen
 
 ## Prerequisites for a physical bench
 
-![An ESP32 on an expansion board between two unloaded relays on the left and gesture and humidity sensors on the right](docs/images/bench.png)
+![An ESP32 on an expansion board between two unloaded relays on the left and gesture and humidity sensors on the right](docs/images/firebeetle-c5-bench.png)
 
 *AI-generated illustration based on DFRobot photos of the [FireBeetle 2 ESP32-C5](https://www.dfrobot.com/product-2976.html), [IO expansion kit](https://www.dfrobot.com/product-2977.html) and [Gravity relay](https://www.dfrobot.com/product-64.html). The sensors and cable positions are illustrative. For actual connections, follow the [wiring guide](docs/devices.md#choose-the-wiring).*
 
