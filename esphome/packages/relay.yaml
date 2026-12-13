@@ -1,0 +1,8 @@
+switch:
+  - platform: gpio
+    id: ${relay_id}
+    name: ${relay_name}
+    pin:
+      number: ${relay_pin}
+      inverted: ${active_low}
+    restore_mode: ALWAYS_OFF

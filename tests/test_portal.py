@@ -1,0 +1,157 @@
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from portal import app as p
+
+
+class Bench(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        p.DB = Path(tmp.name) / "test.sqlite3"
+        p.db = p.database(p.DB)
+        self.addCleanup(p.db.close)
+        self.node = p.Node(
+            dict(name="test", label="Test", host="127.0.0.1", bench_outputs=["relay"]), ""
+        )
+        p.nodes = {"test": self.node}
+        self.node.discover(
+            [
+                p.esp.SwitchInfo(key=1, object_id="relay", name="Relay"),
+                p.esp.SensorInfo(key=2, name="Temp", unit_of_measurement="C"),
+                p.esp.BinarySensorInfo(key=3, name="Contact"),
+            ]
+        )
+        self.node.client = self
+        self.switch_command(1, False)
+        self.plan = p.SequencePlan(
+            name="Test",
+            outputs=["test/0-Relay-1"],
+            steps=[p.Step(seconds=10, on=["test/0-Relay-1"])],
+        )
+
+    def switch_command(self, key, state, device_id=0):
+        self.node.report(p.esp.SwitchState(key=key, state=state))
+
+    async def begin(self):
+        eid = (await p.save(self.plan))["id"]
+        result = await p.run_experiment(eid, p.BenchConfirmation(unloaded=True))
+        await asyncio.sleep(0.03)
+        self.assertEqual(self.node.channels["0-Relay-1"]["value"], "ON")
+        return result["id"]
+
+    async def test_stop(self):
+        rid = await self.begin()
+        with self.assertRaises(p.HTTPException):
+            await p.relay("test", "0-Relay-1", p.Switch(on=True))
+        await p.stop(rid)
+        self.assertIsNone(p.progress)
+        self.assertEqual(self.node.channels["0-Relay-1"]["value"], "OFF")
+        self.assertEqual((await p.status(rid))["events"][0]["value"], "Stopped")
+
+    async def test_disconnect(self):
+        rid = await self.begin()
+        self.node.client = None
+        with self.assertLogs("uvicorn.error", level="ERROR"):
+            await asyncio.wait_for(p.sequence, 1)
+        self.assertIn("OFF unconfirmed", (await p.status(rid))["events"][0]["value"])
+
+    async def test_sensor_history(self):
+        await p.start(p.Run(name="Readings"))
+        self.node.report(p.esp.SensorState(key=2, state=23.5))
+        self.node.report(p.esp.BinarySensorState(key=3, state=True))
+        await p.stop(1)
+        csv = "".join(p.export(1))
+        self.assertIn("Sensor,Temp,23.5,C", csv)
+        self.assertIn("Input,Contact,ON", csv)
+        self.assertNotIn("Request", csv)
+        self.assertNotIn("Temp", "".join(p.export(2)))
+
+    async def test_restart(self):
+        await p.save(self.plan)
+        await p.start(p.Run(name="Interrupted run"))
+        p.db.close()
+        with tempfile.TemporaryDirectory() as root:
+            app_path = Path(root) / "portal"
+            app_path.mkdir()
+            (app_path / "nodes.json").write_text("[]")
+            (app_path.parent / "esphome").mkdir()
+            (app_path.parent / "esphome/secrets.yaml").write_text("{}")
+            with patch.object(p, "HERE", app_path):
+                async with p.lifespan(p.app):
+                    result = await p.status()
+                    self.assertEqual(result["sequences"][0]["name"], "Test")
+                    self.assertIsNotNone(result["runs"][0]["end"])
+                    self.assertIsNone(result["progress"])
+
+    async def test_reject_unsafe_start(self):
+        await p.save(self.plan)
+        with self.assertRaises(p.HTTPException):
+            await p.run_experiment(1, p.BenchConfirmation(unloaded=False))
+        self.node.client = None
+        with self.assertRaises(p.HTTPException):
+            await p.run_experiment(1, p.BenchConfirmation(unloaded=True))
+
+    async def test_day_limit(self):
+        self.plan.steps = [p.Step(seconds=86400, on=[])]
+        await p.save(self.plan)
+        self.plan.steps.append(p.Step(seconds=1, on=[]))
+        with self.assertRaises(p.HTTPException):
+            await p.save(self.plan)
+        for duration in [0, 0.5, 86401]:
+            with self.assertRaises(ValueError):
+                p.Step(seconds=duration, on=[])
+
+    async def test_sensor_gap_and_recovery(self):
+        report = p.esp.SensorState(key=2, state=22)
+        self.node.report(report)
+        self.node.last_sample["0-Sensor-2"] -= 4
+        self.node.check_samples()
+        self.node.check_samples()
+        self.assertIsNone(self.node.channels["0-Sensor-2"]["value"])
+        self.node.report(report)
+        kinds = [r["kind"] for r in p.events(p.db, None) if r["channel"] == "Temp"]
+        self.assertEqual(kinds, ["Sensor", "Resume", "Gap", "Sensor"])
+
+    async def test_history_paging_and_restart(self):
+        with patch.object(self, "switch_command") as command:
+            await p.start(p.Run(name="Day"))
+            for i in range(220):
+                self.node.report(p.esp.SensorState(key=2, state=i))
+            await p.stop(1)
+            command.assert_not_called()
+        p.db.close()
+        p.db = p.database(p.DB)
+        self.addCleanup(p.db.close)
+        cursor = None
+        history = []
+        while True:
+            page = await p.status(1, cursor)
+            history.extend(page["events"])
+            if not page["older"]:
+                break
+            cursor = history[-1]["id"]
+        self.assertEqual(
+            [int(float(e["value"])) for e in reversed(history) if e["kind"] == "Sensor"],
+            list(range(220)),
+        )
+        self.assertEqual(page["runs"][0]["name"], "Day")
+        self.assertIsNotNone(page["runs"][0]["end"])
+
+    def test_endurance_report_liveness(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(p, "HERE", Path(tmp)):
+            self.assertIsNone(p.endurance_status())
+            path = Path(tmp) / "endurance/20261214/status.json"
+            path.parent.mkdir(parents=True)
+            for state, stamp, expected in [
+                ("Running", p.now(), "Running"),
+                ("Running", "2000-01-01T00:00:00+00:00", "No recent update"),
+                ("Passed", "2000-01-01T00:00:00+00:00", "Passed"),
+            ]:
+                path.write_text(json.dumps(dict(state=state, updated=stamp)))
+                self.assertEqual(p.endurance_status()["state"], expected)

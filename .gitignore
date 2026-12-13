@@ -1,0 +1,32 @@
+# Local credentials and machine-specific settings
+.env
+.env.*
+!.env.example
+secrets.yaml
+secrets.yml
+*.pem
+*.key
+
+# Local data and generated firmware
+.esphome/
+homeassistant/config/
+portal/endurance/
+*.sqlite3*
+*.db
+*.csv
+*.bin
+*.elf
+*.log
+exports/
+
+# Development environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+.DS_Store
+.idea/
+.vscode/

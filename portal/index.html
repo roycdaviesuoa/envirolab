@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<script>document.documentElement.className=location.pathname.slice(1)||'dashboard'</script>
+<title>Envirolab · Bench dashboard</title>
+<link rel="stylesheet" href="/static/timeline.css">
+<link rel="stylesheet" href="/static/dashboard.css">
+
+<header><nav><strong><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="10" fill="#90ecd2"/><path d="M5 18h6l4-10 5 18 4-11 2 3h3" stroke="#103b3c" stroke-width="2.5" fill="none" stroke-linejoin="round"/></svg>Envirolab</strong><span id="health">Connecting…</span></nav></header>
+<main><div class="tabs"><a href="/">Dashboard</a><a href="/sequences">Sequences</a><a href="/experiments">Experiments</a></div>
+<div class="row intro" id="notice"><div><h1>Bench dashboard</h1><p id="summary">Checking configured devices…</p></div><div id="runAction"><span class="badge">Unloaded bench only</span></div></div>
+<p id="warning" role="alert" hidden></p>
+<div class="grid"><div id="devices"></div>
+<article id="run"><h2>Manual recording</h2><p>Group events into a named run without switching relays.</p>
+<form id="start"><input aria-label="Run name" placeholder="Run name" maxlength="80" required><button class="primary">Start recording</button></form><div id="current"></div></article></div>
+<section id="endurance" hidden></section>
+<section id="editor">
+<div class="row"><h2>Sequence editor</h2><span id="saved" class="badge"></span></div>
+<div class="sequenceTools" role="group" aria-label="Sequence files">
+  <button id="new">+ New sequence</button>
+  <select aria-label="Saved sequences" id="library"><option value="" disabled>Saved sequences</option></select>
+  <button id="open">Open file</button>
+  <input id="file" type="file" accept=".json,application/json" hidden>
+  <button id="save" class="primary">Save sequence</button>
+  <button id="download" disabled>Download JSON</button>
+</div>
+<fieldset id="draft">
+<input id="title" aria-label="Sequence name" maxlength="80" placeholder="Sequence name">
+<div class="timing">
+  <label>Scale <select id="scale"><option value="1">Seconds</option><option value="60">Minutes</option></select></label>
+  <label>Run length <input id="length" type="number" min="1" max="86400" step="any"><span id="lengthUnit">sec</span></label>
+  <button type="button" id="resize" disabled>Apply length</button>
+</div>
+<p id="resizeHint">Resizes all steps proportionally, rounded to whole seconds.</p>
+<div id="preview"></div>
+<details id="stepsPanel" open><summary>Step settings</summary><div id="steps"></div></details>
+<div class="row"><button id="add">+ Add step</button><strong id="duration"></strong></div>
+</fieldset>
+<p class="foot">Editing and saving only change the sequence. Use <a id="useSequence" href="/experiments">Experiments →</a> to record a run.</p>
+</section>
+<section id="experiment">
+  <div class="row"><h2>Experiment setup</h2><span class="badge">Read-only preview</span></div>
+  <div class="runSetup">
+    <label>Saved sequence<select id="selectedPlan"><option value="">Choose a sequence</option></select></label>
+    <label>Run name<input id="runName" maxlength="80" placeholder="Defaults to sequence name"></label>
+    <button id="play" class="primary" disabled>▶ Start run</button>
+  </div>
+  <div id="live" role="status"></div>
+  <div id="runPreview" hidden></div>
+  <p id="planInfo">Choose a saved sequence or <a href="/sequences">create one in Sequences</a>.</p>
+<p class="foot">All listed relays must start OFF. Runs continue if this page closes. The portal requests OFF at the end or on Stop. Loss of connection can leave an output on.</p>
+</section>
+<section id="history"><div class="row"><div><h2>Recorded timeline</h2><p id="runNote">All events · Newest first</p></div>
+<div class="actions"><select aria-label="Filter by run" id="filter"><option value="">All events</option></select><button id="reuse" hidden>Use for new run</button><a class="export" href="/events.csv" id="csv">↓ Export CSV</a></div></div>
+<div id="recorded"></div><div class="scroll"><table><thead><tr><th>Time</th><th>Device</th><th>Type</th><th>Channel</th><th>Value</th></tr></thead><tbody id="events"></tbody></table></div>
+<div class="row pager"><button id="newer">← Newer</button><span id="page"></span><button id="older">Older →</button></div></section>
+<p class="foot">Relay states show the output reported by ESPHome. Verify physical contacts separately. Keep gas valves disconnected.</p>
+</main>
+<script src="/static/timeline.js"></script>
+<script src="/static/dashboard.js"></script>
+</html>

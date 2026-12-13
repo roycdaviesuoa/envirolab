@@ -1,0 +1,614 @@
+import asyncio
+import csv
+import io
+import json
+import logging
+import math
+import sqlite3
+import time
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+import aioesphomeapi as esp
+import yaml
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, StrictBool
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from portal.tracks import history
+
+HERE = Path(__file__).resolve().parent
+PORT = 8765
+MAX_SECONDS = 24 * 60 * 60
+STALE_SECONDS = 3
+DB = HERE / "history.sqlite3"
+log = logging.getLogger("uvicorn.error")
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+def database(path):
+    db = sqlite3.connect(path)
+    db.row_factory = sqlite3.Row
+    # Keep the original on-disk table names so existing sequence IDs and run links survive.
+    db.executescript("""
+        PRAGMA journal_mode=WAL;
+        CREATE TABLE IF NOT EXISTS experiments(id INTEGER PRIMARY KEY, plan TEXT);
+        CREATE TABLE IF NOT EXISTS events (
+            id INTEGER PRIMARY KEY, time TEXT, node TEXT, kind TEXT,
+            channel TEXT, value TEXT, unit TEXT, run INTEGER);
+        CREATE INDEX IF NOT EXISTS by_time ON events(time);
+        CREATE INDEX IF NOT EXISTS by_run ON events(run,id);
+        CREATE TABLE IF NOT EXISTS runs (
+            id INTEGER PRIMARY KEY, name TEXT, start TEXT, end TEXT);
+    """)
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='run_experiments'").fetchone():
+        with db:
+            db.execute("""CREATE TABLE run_experiments(
+                run INTEGER PRIMARY KEY REFERENCES runs(id),
+                experiment INTEGER NOT NULL REFERENCES experiments(id))""")
+            db.execute("""INSERT OR IGNORE INTO run_experiments
+                SELECT run, CAST(substr(value,9) AS INTEGER) FROM events
+                WHERE kind='Experiment' AND run IS NOT NULL AND value LIKE 'Version %'""")
+    return db
+
+
+def record(node, kind, channel, value, unit=""):
+    with db:
+        db.execute(
+            """INSERT INTO events(time,node,kind,channel,value,unit,run)
+            VALUES (?,?,?,?,?,?,(SELECT id FROM runs WHERE end IS NULL))""",
+            (now(), node, kind, channel, value, unit),
+        )
+
+
+TYPES = {
+    esp.SwitchInfo: ("Relay", esp.SwitchState),
+    esp.SensorInfo: ("Sensor", esp.SensorState),
+    esp.BinarySensorInfo: ("Input", esp.BinarySensorState),
+}
+
+
+class Node:
+    def __init__(self, cfg, secret):
+        self.cfg = cfg
+        self.secret = secret
+        self.name = cfg["name"]
+        self.client = None
+        self.channels = {}
+        self.pending = {}
+        self.last_sample = {}
+        self.stale = set()
+        self.offline_since = None
+
+    def offline(self):
+        self.client = None
+        self.last_sample.clear()
+        self.stale.clear()
+        for ch in self.channels.values():
+            ch.update(value=None, time=None)
+        if not self.offline_since:
+            self.offline_since = now()
+            record(self.name, "Gap", "Device", "Offline · reports unavailable")
+
+    def check_samples(self):
+        clock = asyncio.get_running_loop().time()
+        for uid, seen in self.last_sample.items():
+            if uid not in self.stale and clock - seen > STALE_SECONDS:
+                self.stale.add(uid)
+                ch = self.channels[uid]
+                ch["value"] = None
+                record(self.name, "Gap", ch["name"], "No sensor report for 3 seconds")
+
+    def snapshot(self):
+        return dict(
+            name=self.name,
+            label=self.cfg["label"],
+            host=self.cfg["host"],
+            online=self.client is not None,
+            offline_since=self.offline_since,
+            channels=list(self.channels.values()),
+        )
+
+    def discover(self, entities):
+        self.channels.clear()
+        for info in entities:
+            if type(info) not in TYPES:
+                continue
+            kind, _ = TYPES[type(info)]
+            uid = f"{info.device_id}-{kind}-{info.key}"
+            self.channels[uid] = dict(
+                uid=uid,
+                name=info.name or info.object_id,
+                kind=kind,
+                unit=getattr(info, "unit_of_measurement", ""),
+                writable=kind == "Relay" and info.object_id in self.cfg["bench_outputs"],
+                value=None,
+                time=None,
+                key=info.key,
+                device=info.device_id,
+            )
+
+    def report(self, state):
+        for kind, cls in TYPES.values():
+            if isinstance(state, cls):
+                break
+        else:
+            return
+        uid = f"{state.device_id}-{kind}-{state.key}"
+        channel = self.channels.get(uid)
+        if not channel:
+            return
+        if getattr(state, "missing_state", False) or not math.isfinite(state.state):
+            value = None
+        elif kind == "Sensor":
+            value = str(state.state)
+        else:
+            value = "ON" if state.state else "OFF"
+        if kind == "Sensor":
+            self.last_sample[uid] = asyncio.get_running_loop().time()
+            if uid in self.stale:
+                self.stale.remove(uid)
+                record(self.name, "Resume", channel["name"], "Sensor reporting")
+        channel.update(value=value, time=now())
+        record(self.name, kind, channel["name"], value or "Unknown", channel["unit"])
+        if uid in self.pending and value == self.pending[uid][0]:
+            self.pending[uid][1].set()
+
+    async def command(self, uid, on, force=False):
+        ch = self.channels.get(uid)
+        if (
+            not self.client
+            or not ch
+            or not ch["writable"]
+            or ch["value"] is None
+            or uid in self.pending
+        ):
+            raise HTTPException(409, "Relay unavailable or busy")
+        target = "ON" if on else "OFF"
+        if ch["value"] == target and not force:
+            return
+        event = asyncio.Event()
+        self.pending[uid] = (target, event)
+        try:
+            record(self.name, "Request", ch["name"], target)
+            self.client.switch_command(ch["key"], on, device_id=ch["device"])
+            if force and ch["value"] == "OFF":
+                # Allow a delayed ON report to arrive before accepting a duplicate OFF.
+                await asyncio.sleep(0.35)
+                if self.client and ch["value"] == "OFF":
+                    return
+            await asyncio.wait_for(event.wait(), 4)
+        except (TimeoutError, esp.APIConnectionError):
+            record(self.name, "Unconfirmed", ch["name"], target)
+            raise HTTPException(504, "No confirmation. Check the device directly.")
+        finally:
+            self.pending.pop(uid, None)
+
+    async def watch(self):
+        while True:
+            client = esp.APIClient(
+                self.cfg["host"],
+                self.cfg.get("port", 6053),
+                None,
+                noise_psk=self.secret,
+                expected_name=self.name,
+            )
+            lost = asyncio.Event()
+
+            async def stopped(expected, event=lost):
+                event.set()
+
+            try:
+                await client.connect(on_stop=stopped, login=True, log_errors=False)
+                entities, _ = await client.list_entities_services()
+                self.discover(entities)
+                self.client = client
+                if self.offline_since:
+                    record(self.name, "Resume", "Device", f"Gap since {self.offline_since}")
+                    self.offline_since = None
+                record(self.name, "Network", "Device", "Online")
+                self.last_sample = {
+                    uid: asyncio.get_running_loop().time()
+                    for uid, ch in self.channels.items()
+                    if ch["kind"] == "Sensor"
+                }
+                client.subscribe_states(self.report)
+                while not lost.is_set():
+                    try:
+                        await asyncio.wait_for(lost.wait(), 1)
+                    except TimeoutError:
+                        self.check_samples()
+            except Exception as exc:
+                log.warning("%s connection failed (%s)", self.name, type(exc).__name__)
+            finally:
+                if self.client or not self.offline_since:
+                    self.offline()
+                await client.disconnect(force=True)
+            await asyncio.sleep(5)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    global db, nodes
+    secret_file = HERE.parent / "esphome/secrets.yaml"
+    if not secret_file.exists():
+        raise RuntimeError("Create esphome/secrets.yaml using the README setup instructions.")
+    secrets = yaml.safe_load(secret_file.read_text())
+    nodes = {
+        c["name"]: Node(c, secrets[c["key"]]) for c in json.loads((HERE / "nodes.json").read_text())
+    }
+    db = database(DB)
+    previous = db.execute("SELECT time FROM events ORDER BY id DESC LIMIT 1").fetchone()
+    if previous:
+        record("portal", "Gap", "Recorder", f"Restart · last event {previous['time']}")
+    for r in db.execute("SELECT id FROM runs WHERE end IS NULL").fetchall():
+        finish(r["id"], "Interrupted · verify outputs")
+    record("portal", "System", "Recorder", "Started")
+    tasks = [asyncio.create_task(node.watch()) for node in nodes.values()]
+    try:
+        yield
+    finally:
+        if progress:
+            if progress["phase"] != "Stopping":
+                sequence.cancel()
+            await sequence
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        record("portal", "System", "Recorder", "Stopped")
+        db.close()
+
+
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+
+
+@app.middleware("http")
+async def local_only(request: Request, call_next):
+    if request.method != "GET" and (
+        request.headers.get("origin")
+        not in {f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"}
+        or request.headers.get("x-envirolab") != "1"
+    ):
+        return JSONResponse({"detail": "Local dashboard only"}, 403)
+    response = await call_next(request)
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+
+
+@app.get("/tracks")
+def tracks(run: int | None = None):
+    return history(DB, run, now(), STALE_SECONDS)
+
+
+@app.get("/sequences")
+@app.get("/experiments")
+@app.get("/")
+async def index():
+    return FileResponse(HERE / "index.html")
+
+
+def events(conn, run, before=None):
+    params = []
+    clauses = []
+    if run is not None:
+        clauses.append("run=?")
+        params.append(run)
+    if before is not None:
+        clauses.append("id<?")
+        params.append(before)
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    return conn.execute("SELECT * FROM events" + where + " ORDER BY id DESC", params)
+
+
+def endurance_status():
+    report = max((HERE / "endurance").glob("*/status.json"), default=None)
+    if not report:
+        return None
+    try:
+        data = json.loads(report.read_text())
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(data["updated"])
+        if data["state"] == "Running" and age.total_seconds() > 20:
+            data["state"] = "No recent update"
+        return data
+    except (OSError, ValueError, KeyError, TypeError):
+        log.warning("Unable to load endurance report")
+        return None
+
+
+@app.get("/status")
+async def status(run: int | None = None, before: int | None = None):
+    page = events(db, run, before).fetchmany(101)
+    return dict(
+        progress=live_progress(),
+        endurance=endurance_status(),
+        sequences=[
+            dict(id=r["id"], **json.loads(r["plan"]))
+            for r in db.execute("SELECT * FROM experiments ORDER BY id DESC")
+        ],
+        nodes=[n.snapshot() for n in nodes.values()],
+        runs=[
+            dict(r)
+            for r in db.execute("""SELECT runs.*, experiment AS sequence_id
+                    FROM runs LEFT JOIN run_experiments ON runs.id=run_experiments.run
+                    ORDER BY runs.id DESC""")
+        ],
+        older=len(page) > 100,
+        events=[dict(r) for r in page[:100]],
+    )
+
+
+class Switch(BaseModel):
+    on: StrictBool
+
+
+@app.post("/relay/{name}/{uid}")
+async def relay(name: str, uid: str, body: Switch):
+    if progress:
+        raise HTTPException(409, "Stop the experiment before manual control")
+    if name not in nodes:
+        raise HTTPException(404, "Unknown node")
+    await nodes[name].command(uid, body.on)
+    return {"ok": True}
+
+
+class Run(BaseModel):
+    name: str
+
+
+@app.post("/runs")
+async def start(body: Run):
+    return {"id": begin_run(body.name)}
+
+
+def begin_run(name, experiment=None):
+    name = name.strip()
+    if not 1 <= len(name) <= 80 or db.execute("SELECT id FROM runs WHERE end IS NULL").fetchone():
+        raise HTTPException(409, "Enter a run name or finish the active run")
+    with db:
+        rid = db.execute("INSERT INTO runs(name,start) VALUES(?,?)", (name, now())).lastrowid
+        if experiment is not None:
+            db.execute("INSERT INTO run_experiments VALUES(?,?)", (rid, experiment))
+    record("portal", "Run", name, "Started")
+    for n in nodes.values():
+        if not n.client:
+            record(n.name, "Gap", "Device", "Offline at start")
+        for ch in n.channels.values():
+            record(n.name, "Initial", ch["name"], ch["value"] or "Unknown", ch["unit"])
+    return rid
+
+
+@app.post("/runs/{rid}/stop")
+async def stop(rid: int):
+    if progress and progress["id"] == rid:
+        if progress["phase"] != "Stopping" and not sequence.cancelling():
+            sequence.cancel()
+        await asyncio.shield(sequence)
+        return {"ok": True}
+    run = db.execute("SELECT name FROM runs WHERE id=? AND end IS NULL", (rid,)).fetchone()
+    if not run:
+        raise HTTPException(409, "Run already closed")
+    record("portal", "Run", run["name"], "Ended")
+    with db:
+        db.execute("UPDATE runs SET end=? WHERE id=?", (now(), rid))
+    return {"ok": True}
+
+
+class Step(BaseModel):
+    seconds: int = Field(strict=True, ge=1, le=MAX_SECONDS)
+    on: list[str]
+
+
+class SequencePlan(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    outputs: list[str] = Field(min_length=1, max_length=32)
+    steps: list[Step] = Field(min_length=1, max_length=100)
+
+
+class BenchConfirmation(BaseModel):
+    name: str = Field(default="", max_length=80)
+    unloaded: StrictBool
+
+
+sequence = None
+progress = None
+listeners = set()
+
+
+def notify_clock():
+    for listener in listeners:
+        listener.set()
+
+
+@app.get("/clock/{rid}")
+async def run_clock(rid: int):
+    """Push phase changes immediately. Heartbeats bound stale animation."""
+
+    async def messages():
+        changed = asyncio.Event()
+        listeners.add(changed)
+        try:
+            while progress and progress["id"] == rid:
+                changed.clear()
+                yield f"data: {json.dumps(live_progress())}\n\n"
+                try:
+                    await asyncio.wait_for(changed.wait(), 1)
+                except TimeoutError:
+                    pass
+            yield "data: null\n\n"
+        finally:
+            listeners.discard(changed)
+
+    return StreamingResponse(messages(), media_type="text/event-stream")
+
+
+def validate_plan(plan):
+    if (
+        not plan.name.strip()
+        or len(set(plan.outputs)) != len(plan.outputs)
+        or any(set(s.on) - set(plan.outputs) for s in plan.steps)
+        or sum(s.seconds for s in plan.steps) > MAX_SECONDS
+    ):
+        raise HTTPException(422, "Check name, relay selection and 24-hour bench limit")
+
+
+@app.post("/sequences")
+@app.post("/experiments")
+async def save(plan: SequencePlan):
+    validate_plan(plan)
+    with db:
+        cursor = db.execute("INSERT INTO experiments(plan) VALUES (?)", (plan.model_dump_json(),))
+    return {"id": cursor.lastrowid}
+
+
+def finish(rid, result):
+    record("portal", "Run", str(rid), result)
+    with db:
+        db.execute("UPDATE runs SET end=? WHERE id=?", (now(), rid))
+
+
+async def ensure_off(node, uid):
+    try:
+        await node.command(uid, False, force=True)
+        return bool(node.client and node.channels[uid]["value"] == "OFF")
+    except Exception:
+        record(node.name, "Warning", uid, "OFF unconfirmed")
+        return False
+
+
+async def execute(plan, outputs, rid):
+    global progress
+    result = "Completed"
+    offset = 0
+    loop = asyncio.get_running_loop()
+    try:
+        for index, step in enumerate(plan.steps, 1):
+            progress.update(step=index, phase="Switching", deadline=None, position=offset)
+            notify_clock()
+            record("portal", "Step", str(index), f"{step.seconds} s")
+            # Switch off unselected channels before energising the next group.
+            for target in (False, True):
+                for key, (node, uid) in outputs.items():
+                    if (key in step.on) == target:
+                        await node.command(uid, target)
+            deadline = loop.time() + step.seconds
+            offset += step.seconds
+            progress.update(phase="Holding", deadline=deadline, position=offset)
+            notify_clock()
+            while True:
+                for key, (node, uid) in outputs.items():
+                    expected = "ON" if key in step.on else "OFF"
+                    if not node.client or node.channels[uid]["value"] != expected:
+                        raise RuntimeError("Lost device or unexpected output")
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    break
+                await asyncio.sleep(min(0.2, remaining))
+    except asyncio.CancelledError:
+        result = "Stopped"
+    except Exception:
+        result = "Aborted"
+        log.exception("Experiment aborted")
+    finally:
+        progress.update(phase="Stopping", deadline=None, position=live_progress()["position"])
+        notify_clock()
+        confirmed = await asyncio.gather(*(ensure_off(*pair) for pair in outputs.values()))
+        if not all(confirmed):
+            result += " · OFF unconfirmed"
+        finish(rid, result)
+        progress = None
+        notify_clock()
+
+
+@app.post("/sequences/{eid}/runs")
+@app.post("/experiments/{eid}/run")
+async def run_experiment(eid: int, confirmation: BenchConfirmation):
+    global sequence, progress
+    if not confirmation.unloaded or progress or any(n.pending for n in nodes.values()):
+        raise HTTPException(409, "Confirm an unloaded, idle bench")
+    row = db.execute("SELECT plan FROM experiments WHERE id=?", (eid,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Experiment missing")
+    plan = SequencePlan.model_validate_json(row["plan"])
+    validate_plan(plan)
+    available = {
+        n.name + "/" + uid: (n, uid)
+        for n in nodes.values()
+        for uid, ch in n.channels.items()
+        if n.client and ch["writable"] and ch["value"] == "OFF"
+    }
+    if set(plan.outputs) - available.keys():
+        raise HTTPException(409, "All selected relays must be online and OFF")
+    outputs = {key: available[key] for key in plan.outputs}
+    rid = begin_run(confirmation.name.strip() or plan.name, eid)
+    record("portal", "Experiment", plan.name, f"Version {eid}")
+    progress = dict(
+        id=rid,
+        experiment=eid,
+        step=0,
+        total=len(plan.steps),
+        phase="Starting",
+        deadline=None,
+        position=0,
+    )
+    sequence = asyncio.create_task(execute(plan, outputs, rid))
+    await asyncio.sleep(0)
+    return {"id": rid}
+
+
+def live_progress():
+    if not progress:
+        return None
+    sample = progress.copy()
+    deadline = sample.pop("deadline")
+    remaining = max(0, deadline - asyncio.get_running_loop().time()) if deadline else 0
+    sample["position"] -= remaining
+    sample["sample_ms"] = time.time_ns() / 1_000_000
+    sample["seconds"] = math.ceil(remaining) if deadline else None
+    return sample
+
+
+def export(run):
+    conn = sqlite3.connect(DB, check_same_thread=False)
+    try:
+        cursor = events(conn, run)
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow([col[0] for col in cursor.description])
+        for row in cursor:
+            writer.writerow(
+                [
+                    "'" + x
+                    if isinstance(x, str)
+                    and x.lstrip().startswith(("=", "+", "@", "-"))
+                    and not x.replace(".", "", 1).lstrip("-").isdigit()
+                    else x
+                    for x in row
+                ]
+            )
+            yield buf.getvalue()
+            buf.seek(0)
+            buf.truncate()
+        yield buf.getvalue()
+    finally:
+        conn.close()
+
+
+@app.get("/events.csv")
+async def download(run: int | None = None):
+    filename = f"envirolab-run-{run}.csv" if run is not None else "envirolab.csv"
+    return StreamingResponse(
+        export(run),
+        media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )

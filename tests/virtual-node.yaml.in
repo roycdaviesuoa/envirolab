@@ -1,0 +1,26 @@
+esphome:
+  name: sim-NODE
+host:
+api:
+  port: PORT
+  encryption:
+    key: "KEY"
+  batch_delay: 10ms
+switch:
+  - platform: template
+    name: Relay
+    id: relay
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+sensor:
+  - platform: template
+    name: Temperature
+    unit_of_measurement: "°C"
+    lambda: |-
+      return id(relay).state ? 23.5f : 21.0f;
+    update_interval: 1s
+    force_update: true
+binary_sensor:
+  - platform: template
+    name: Feedback
+    lambda: return id(relay).state;

@@ -1,0 +1,11 @@
+[Unit]
+Description=Envirolab local dashboard
+
+[Service]
+WorkingDirectory=%h/Development/envirolab
+ExecStart=%h/Development/envirolab/.venv/bin/uvicorn portal.app:app --host 127.0.0.1 --port 8765 --no-access-log
+Restart=on-failure
+UMask=0077
+
+[Install]
+WantedBy=default.target
