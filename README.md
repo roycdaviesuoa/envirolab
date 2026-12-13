@@ -18,6 +18,10 @@ Envirolab lets students and technicians run repeatable, unloaded bench experimen
 
 ## Prerequisites for a physical bench
 
+![An ESP32 on an expansion board between two unloaded relays on the left and gesture and humidity sensors on the right](docs/images/bench.png)
+
+*AI-generated example of a teaching bench. The relay output terminals are empty. For actual connections, follow the [wiring guide](docs/devices.md#choose-the-wiring).*
+
 - A Linux computer with Python 3.12, `venv`, Git and a modern browser. Allow internet access for installation and the first firmware build.
 - A FireBeetle 2 ESP32-C5 on the IO Expansion Board V1.0, a USB-C data cable, and the [modules](docs/devices.md#choose-the-wiring) for your experiment. The current sequence editor requires at least one configured bench relay. Keep its outputs disconnected.
 - A Wi-Fi hotspot for the ESP32s. **For simultaneous Wi-Fi internet access on the reference setup, add a USB Wi-Fi adapter that supports Linux access point (AP) mode.** The built-in Wi-Fi stays on the internet connection. With wired internet, one AP-capable Wi-Fi adapter is sufficient.
