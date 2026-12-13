@@ -520,7 +520,7 @@ function device(n) {
 }
 
 function monitor(test) {
-  $('endurance').hidden = !test
+  $('endurance').hidden = !test || test.state === 'Stopped'
   if (!test) return
   const done = Date.parse(test.start) + test.seconds * 1000
   const healthy = ['Running', 'Passed'].includes(test.state) && !test.gaps
