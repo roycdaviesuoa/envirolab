@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/dashboard.css">
 
 <header><nav><strong><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="10" fill="#90ecd2"/><path d="M5 18h6l4-10 5 18 4-11 2 3h3" stroke="#103b3c" stroke-width="2.5" fill="none" stroke-linejoin="round"/></svg>Envirolab</strong><span id="health">Connecting…</span></nav></header>
-<main><div class="tabs"><a href="/">Dashboard</a><a href="/sequences">Sequences</a><a href="/experiments">Experiments</a></div>
+<main><div class="session"><strong id="who"></strong><span id="backupNote" role="status"></span><button id="backup" disabled>Back up my work…</button><button id="logout">Log out</button></div><div class="tabs"><a href="/">Dashboard</a><a href="/sequences">Sequences</a><a href="/experiments">Experiments</a></div>
 <div class="row intro" id="notice"><div><h1>Bench dashboard</h1><p id="summary">Checking configured devices…</p></div><div id="runAction"><span class="badge">Unloaded bench only</span></div></div>
 <p id="warning" role="alert" hidden></p>
 <div id="devices"></div>
@@ -30,7 +30,7 @@
 </div>
 <p id="resizeHint">Resizes all steps proportionally, rounded to whole seconds.</p>
 <div id="preview"></div>
-<details id="stepsPanel" open><summary>Step settings</summary><p class="foot" id="sensorHint" hidden>Connect a numeric sensor to enable sensor rules.</p><div id="steps"></div></details>
+<details id="stepsPanel" open><summary>Step settings</summary><p class="foot" id="sensorHint" hidden>Connect a numeric sensor to enable sensor rules.</p><p class="foot">Save one average per sensor for each interval. Rules use live readings.</p><div id="steps"></div></details>
 <div class="row"><button id="add">+ Add step</button><strong id="duration"></strong></div>
 </fieldset>
 <p class="foot">Editing and saving only change the sequence. Use <a id="useSequence" href="/experiments">Experiments →</a> to record a run.</p>
@@ -38,8 +38,19 @@
 <section id="experiment">
   <div class="row"><h2>Experiment setup</h2><span class="badge">Read-only preview</span></div>
   <div class="runSetup">
+    <label>Experiment<select id="studyPicker"><option value="">Choose an experiment</option></select></label>
+    <button id="newStudy">+ New experiment</button>
+  </div>
+  <p id="studyNote"></p>
+  <div id="studyForm" hidden>
+    <label>Experiment name<input id="studyName" maxlength="80" placeholder="What are you investigating?"></label>
+    <label>Description<textarea id="description" rows="3" maxlength="4000" placeholder="Purpose, setup and what you expect to observe"></textarea></label>
+    <p>Choose a saved sequence below or <a href="/sequences">create a sequence</a> first.</p>
+  </div>
+  <div class="runSetup">
     <label>Saved sequence<select id="selectedPlan"><option value="">Choose a sequence</option></select></label>
-    <label>Run name<input id="runName" maxlength="80" placeholder="Defaults to sequence name"></label>
+    <button id="storeStudy" hidden>Save experiment</button>
+    <label id="runLabel">Run name<input id="runName" maxlength="80" placeholder="Defaults to sequence name"></label>
     <button id="play" value="unloaded" class="primary" disabled>▶ Start unloaded run</button>
   </div>
   <div id="live" role="status"></div>
@@ -49,6 +60,7 @@
 <p class="foot">Disconnect all loads before starting. All listed relays must start OFF. Runs continue if this page closes. The portal requests OFF at the end or on Stop. Loss of connection can leave an output on.</p>
 </section>
 <details id="past"><summary>Recent activity and run history</summary>
+<p id="emptyRuns" hidden>No runs recorded yet.</p>
 <section id="history"><div class="row"><div><h2>Recorded timeline</h2><p id="runNote">All events · Newest first</p></div>
 <div class="actions"><select aria-label="Filter by run" id="filter"><option value="">All events</option></select><button id="reuse" hidden>Use for new run</button><a class="export" href="/events.csv" id="csv">↓ Export CSV</a></div></div>
 <div id="recorded"></div><div class="scroll"><table><thead><tr><th>Time</th><th>Device</th><th>Type</th><th>Channel</th><th>Value</th></tr></thead><tbody id="events"></tbody></table></div>

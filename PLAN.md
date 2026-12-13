@@ -5,8 +5,8 @@ Run the portal on this computer over the Envirolab hotspot. Preserve independent
 ## Lab requirements
 
 - Use whole seconds for each step. Allow up to 24 hours (86,400 seconds) of programmed holds across up to 100 steps. A hold begins after ESPHome reports the requested states. Switching, acknowledgements and scheduler delays add to wall-clock time.
-- Target one numeric reading per second per sensor, including unchanged readings. Keep binary inputs and relay reports event-driven. Use UTC receipt times and display local time plus elapsed seconds within a run.
-- Keep detailed records until manually archived. Never purge automatically. A sensor reporting every second contributes 86,400 rows per day. Monitor available disk space.
+- Target one numeric reading per second per sensor, including unchanged readings. Save only numeric averages per hold interval, defaulting to one second. Keep binary inputs and relay reports event-driven. Use UTC receipt times and display local time plus elapsed seconds within a run.
+- Keep detailed records until manually archived. Never purge automatically. One-second averaging contributes 86,400 rows per day. Monitor available disk space.
 
 ## Bench release
 

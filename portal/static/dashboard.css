@@ -553,3 +553,20 @@ td:first-child {
 .dashboard #past summary { cursor: pointer; color: #375c5c; font-weight: 600; font-size: 14px }
 .experiments #past summary { display: none }
 #past #history { margin-top: 16px }
+
+[hidden] { display:none !important }
+nav a { color:#d3e7e4 }
+.people { max-width:800px }
+.people .runSetup { align-items:end }
+.people .runSetup input { margin-bottom:0 }
+#roster .row { border-top:1px solid #e1ebeb; padding:16px 0; flex-wrap:wrap }
+#roster .row div { flex:1; min-width:160px; overflow-wrap:anywhere }
+#restore { margin-top:14px }
+#message { background:#e1efeb; padding:12px; border-radius:9px }
+.session { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-top:16px }
+.session strong { margin-right:auto; overflow-wrap:anywhere }
+.session button { font-size:13px; padding:7px 12px }
+#studyForm { margin:14px 0; padding:16px; border-radius:10px; background:#f3f6f6 }
+#studyForm textarea { width:100%; font:inherit; background:white; border:1px solid #cbdada; border-radius:8px; padding:10px; resize:vertical }
+#studyNote { white-space:pre-wrap; overflow-wrap:anywhere }
+#studyPicker { max-width:100% }

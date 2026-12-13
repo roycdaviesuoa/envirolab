@@ -54,6 +54,8 @@ def write_json(path, obj):
 def portable(plan):
     data = json.loads(plan)
     version = 2 if any(s.get("condition") for s in data["steps"]) else 1
+    if any(s.get("interval") for s in data["steps"]):
+        version = 3
     return {"format": f"envirolab-experiment-v{version}", **data}
 
 
@@ -106,6 +108,9 @@ def write_run(db, root, row):
             run_id=rid,
             name=row["name"],
             sequence_id=row["experiment"],
+            experimenter=row["person_name"],
+            experiment=row["study_name"],
+            description=row["description"],
             timezone=ZONE.key,
             start_local=start.isoformat(timespec="milliseconds"),
             end_local=end.isoformat(timespec="milliseconds") if end else None,
@@ -143,7 +148,9 @@ def sync(path, *, sequence=None, run=None):
                     if not target.exists():
                         write_json(target, plan)
             if sequence is None:
-                query = """SELECT runs.*, experiment, plan FROM runs
+                query = """SELECT runs.*, experiment, plan,p.name AS person_name,s.name AS study_name,s.description FROM runs
+                   LEFT JOIN ownership o ON o.run=runs.id LEFT JOIN people p ON p.id=o.person
+                   LEFT JOIN studies s ON s.id=o.study
                    LEFT JOIN run_experiments ON runs.id=run_experiments.run
                    LEFT JOIN experiments ON experiments.id=run_experiments.experiment"""
                 rows = (

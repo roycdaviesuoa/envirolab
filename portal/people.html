@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Envirolab · Experimenters</title>
+<link rel="stylesheet" href="/static/dashboard.css">
+<header><nav><strong>Envirolab</strong><a id="switchPage"></a></nav></header>
+<main class="people">
+<div class="intro"><h1 id="heading">Who’s working today?</h1><p id="help">Choose your name to open your sequences, experiments and recordings.</p></div>
+<p id="message" role="status" hidden></p>
+<div id="active"></div>
+<section id="login">
+<form id="enter" class="runSetup">
+<label>Experimenter<select id="picker" required><option value="">Choose your name</option></select></label>
+<button class="primary">Log in</button></form>
+<p class="foot">Choose Shared bench for earlier work and quick checks.</p>
+</section>
+<section id="manage" hidden>
+<h2>Experimenters</h2>
+<form id="addPerson" class="runSetup"><label>New experimenter<input id="personName" maxlength="80" required placeholder="Name or name and initial"></label><button class="primary">Add person</button></form>
+<div id="roster"></div>
+<p class="foot">Removing someone hides their name from login. Their work stays on disk. Select Restore to list them again.</p>
+</section>
+<section id="transfer">
+<h2>Returning with a backup?</h2>
+<p>Open an Envirolab backup from a USB drive or folder. New items are added to the name in the file. Existing work stays in place.</p>
+<input hidden id="backupFile" type="file" accept=".envirolab">
+<button id="restore">Restore backup…</button>
+</section>
+<p class="foot">This shared computer uses names to organise work. Anyone here can open any listed workspace.</p>
+</main>
+<script src="/static/people.js"></script>
+</html>

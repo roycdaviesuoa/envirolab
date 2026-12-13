@@ -33,3 +33,6 @@ __pycache__/
 
 # Automatic local sequence and run archives
 /data/
+
+# Personal workspace backups
+*.envirolab

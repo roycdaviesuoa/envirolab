@@ -5,8 +5,9 @@ import json
 import logging
 import math
 import sqlite3
+import tempfile
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -20,6 +21,8 @@ from pydantic import BaseModel, Field, StrictBool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from portal import archive
+from portal import workspaces as work
+from portal.sampling import Windows
 from portal.tracks import history
 
 HERE = Path(__file__).resolve().parent
@@ -57,15 +60,28 @@ def database(path):
             db.execute("""INSERT OR IGNORE INTO run_experiments
                 SELECT run, CAST(substr(value,9) AS INTEGER) FROM events
                 WHERE kind='Experiment' AND run IS NOT NULL AND value LIKE 'Version %'""")
+    existing = {r[1] for r in db.execute("PRAGMA table_info(events)")}
+    for column, kind in [("samples", "INTEGER"), ("window_s", "REAL"), ("quality", "TEXT")]:
+        if column not in existing:
+            db.execute(f"ALTER TABLE events ADD COLUMN {column} {kind}")
+    work.setup(db)
     return db
 
 
-def record(node, kind, channel, value, unit=""):
+windows = None
+
+
+def save_mean(key, value, n, duration, quality):
+    node, uid, name, unit = key
+    record(node, "Sensor", name, value, unit, n, duration, quality)
+
+
+def record(node, kind, channel, value, unit="", samples=None, window=None, quality=None):
     with db:
         db.execute(
-            """INSERT INTO events(time,node,kind,channel,value,unit,run)
-            VALUES (?,?,?,?,?,?,(SELECT id FROM runs WHERE end IS NULL))""",
-            (now(), node, kind, channel, value, unit),
+            """INSERT INTO events(time,node,kind,channel,value,unit,run,samples,window_s,quality)
+            VALUES (?,?,?,?,?,?,(SELECT id FROM runs WHERE end IS NULL),?,?,?)""",
+            (now(), node, kind, channel, value, unit, samples, window, quality),
         )
 
 
@@ -158,6 +174,14 @@ class Node:
                 self.stale.remove(uid)
                 record(self.name, "Resume", channel["name"], "Sensor reporting")
         channel.update(value=value, time=now())
+        if kind == "Sensor" and progress:
+            if windows:
+                windows.add(
+                    asyncio.get_running_loop().time(),
+                    (self.name, uid, channel["name"], channel["unit"]),
+                    value,
+                )
+            return
         record(self.name, kind, channel["name"], value or "Unknown", channel["unit"])
         if uid in self.pending and value == self.pending[uid][0]:
             self.pending[uid][1].set()
@@ -246,7 +270,9 @@ async def lifespan(app):
         c["name"]: Node(c, secrets[c["key"]]) for c in json.loads((HERE / "nodes.json").read_text())
     }
     db = database(DB)
-    previous = db.execute("SELECT time FROM events ORDER BY id DESC LIMIT 1").fetchone()
+    previous = db.execute(
+        "SELECT time FROM events WHERE run IS NULL OR run NOT IN (SELECT run FROM ownership WHERE imported=1) ORDER BY id DESC LIMIT 1"
+    ).fetchone()
     if previous:
         record("portal", "Gap", "Recorder", f"Restart · last event {previous['time']}")
     for r in db.execute("SELECT id FROM runs WHERE end IS NULL").fetchall():
@@ -294,6 +320,17 @@ def tracks(run: int | None = None):
     return history(DB, run, now(), STALE_SECONDS)
 
 
+@app.get("/admin")
+@app.get("/login")
+async def people_page():
+    return FileResponse(HERE / "people.html")
+
+
+@app.get("/activity")
+async def activity():
+    return {"progress": live_progress()}
+
+
 @app.get("/sequences")
 @app.get("/experiments")
 @app.get("/")
@@ -307,6 +344,10 @@ def events(conn, run, before=None):
     if run is not None:
         clauses.append("run=?")
         params.append(run)
+    else:
+        clauses.append(
+            "(run IS NULL OR run NOT IN (SELECT run FROM ownership WHERE imported=1 OR person!=0))"
+        )
     if before is not None:
         clauses.append("id<?")
         params.append(before)
@@ -330,22 +371,41 @@ def endurance_status():
 
 
 @app.get("/status")
-async def status(run: int | None = None, before: int | None = None):
-    page = events(db, run, before).fetchmany(101)
+async def status(run: int | None = None, before: int | None = None, person: int = 0):
+    name = work.person(db, person)
+    if (
+        run is not None
+        and not db.execute(
+            "SELECT 1 FROM ownership WHERE run=? AND person=?", (run, person)
+        ).fetchone()
+    ):
+        raise HTTPException(404, "Run outside this workspace")
+    page = events(db, run, before).fetchmany(101) if run is not None or not person else []
     return dict(
         progress=live_progress(),
+        person=name,
+        studies=[
+            dict(r)
+            for r in db.execute("SELECT * FROM studies WHERE person=? ORDER BY id DESC", (person,))
+        ],
         sensor_conditions=True,
         endurance=endurance_status(),
         sequences=[
             dict(id=r["id"], **json.loads(r["plan"]))
-            for r in db.execute("SELECT * FROM experiments ORDER BY id DESC")
+            for r in db.execute(
+                "SELECT * FROM experiments JOIN library ON sequence=id WHERE person=? ORDER BY id DESC",
+                (person,),
+            )
         ],
         nodes=[n.snapshot() for n in nodes.values()],
         runs=[
             dict(r)
-            for r in db.execute("""SELECT runs.*, experiment AS sequence_id
+            for r in db.execute(
+                """SELECT runs.*, experiment AS sequence_id, study
                     FROM runs LEFT JOIN run_experiments ON runs.id=run_experiments.run
-                    ORDER BY runs.id DESC""")
+                    JOIN ownership o ON o.run=runs.id WHERE person=? ORDER BY runs.start DESC,runs.id DESC""",
+                (person,),
+            )
         ],
         older=len(page) > 100,
         events=[dict(r) for r in page[:100]],
@@ -366,18 +426,21 @@ async def relay(name: str, uid: str, body: Switch):
     return {"ok": True}
 
 
-def begin_run(name, experiment):
+def begin_run(name, experiment, person=0, study=None):
     name = name.strip()
     if not 1 <= len(name) <= 80 or db.execute("SELECT id FROM runs WHERE end IS NULL").fetchone():
         raise HTTPException(409, "Enter a run name or finish the active run")
     with db:
         rid = db.execute("INSERT INTO runs(name,start) VALUES(?,?)", (name, now())).lastrowid
         db.execute("INSERT INTO run_experiments VALUES(?,?)", (rid, experiment))
+        db.execute("INSERT INTO ownership(run,person,study) VALUES(?,?,?)", (rid, person, study))
     record("portal", "Run", name, "Started")
     for n in nodes.values():
         if not n.client:
             record(n.name, "Gap", "Device", "Offline at start")
         for ch in n.channels.values():
+            if ch["kind"] == "Sensor":
+                continue
             record(n.name, "Initial", ch["name"], ch["value"] or "Unknown", ch["unit"])
     archive.sync(DB, run=rid)
     return rid
@@ -420,12 +483,13 @@ class Condition(BaseModel, extra="forbid"):
 
 
 class Step(BaseModel, extra="forbid"):
+    interval: int | None = Field(default=None, strict=True, ge=1, le=86400)
     condition: Condition | None = None
     seconds: int = Field(strict=True, ge=1, le=MAX_SECONDS)
     on: list[str]
 
 
-class SequencePlan(BaseModel):
+class SequencePlan(BaseModel, extra="forbid"):
     name: str = Field(min_length=1, max_length=80)
     outputs: list[str] = Field(min_length=1, max_length=32)
     steps: list[Step] = Field(min_length=1, max_length=100)
@@ -434,6 +498,8 @@ class SequencePlan(BaseModel):
 class BenchConfirmation(BaseModel):
     name: str = Field(default="", max_length=80)
     unloaded: StrictBool
+    person: int = 0
+    study: int | None = None
 
 
 sequence = None
@@ -479,14 +545,89 @@ def validate_plan(plan):
         raise HTTPException(422, "Check name, relay selection and 24-hour bench limit")
 
 
+@app.get("/people")
+async def people():
+    return work.people(db)
+
+
+@app.post("/people")
+async def edit_person(item: work.Person, key: int | None = None):
+    if progress:
+        raise HTTPException(409, "Wait for the current run to finish")
+    return {"id": work.save_person(db, item.name, key)}
+
+
+@app.post("/people/{key}/visibility")
+async def visibility(key: int, hidden: bool):
+    if progress or key == 0:
+        raise HTTPException(409, "Cannot change this profile now")
+    with db:
+        db.execute("UPDATE people SET hidden=? WHERE id=?", (hidden, key))
+    return {"ok": True}
+
+
+@app.post("/studies")
+async def new_study(item: work.Study, person: int):
+    work.person(db, person)
+    return {"id": work.study(db, person, item)}
+
+
+@app.get("/backup")
+async def backup(person: int):
+    work.person(db, person)
+    if progress:
+        raise HTTPException(409, "Finish the current run before backing up")
+    return StreamingResponse(
+        work.bundle(DB, person),
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": "attachment; filename=envirolab-work.envirolab"},
+    )
+
+
+def parse_plan(data):
+    plan = SequencePlan.model_validate(data)
+    validate_plan(plan)
+    return plan.model_dump_json(exclude_none=True)
+
+
+def restore_file(source):
+    with closing(sqlite3.connect(DB)) as conn, conn:
+        result = work.restore(conn, source, parse_plan)
+        work.person(conn, result["id"])
+        return result
+
+
+restoring = False
+
+
+@app.post("/restore")
+async def restore(request: Request):
+    global restoring
+    with tempfile.TemporaryFile() as source:
+        async for block in request.stream():
+            source.write(block)
+        source.seek(0)
+        if progress or restoring:
+            raise HTTPException(409, "Wait for the current run or restore to finish")
+        restoring = True
+        try:
+            return await asyncio.to_thread(restore_file, source)
+        except (ValueError, KeyError, TypeError, IndexError, OverflowError, sqlite3.IntegrityError):
+            raise HTTPException(422, "Invalid or incomplete Envirolab backup. No changes saved.")
+        finally:
+            restoring = False
+
+
 @app.post("/sequences")
 @app.post("/experiments")
-async def save(plan: SequencePlan):
+async def save(plan: SequencePlan, person: int = 0):
+    work.person(db, person)
     validate_plan(plan)
     with db:
         cursor = db.execute(
             "INSERT INTO experiments(plan) VALUES (?)", (plan.model_dump_json(exclude_none=True),)
         )
+        db.execute("INSERT INTO library(sequence,person) VALUES(?,?)", (cursor.lastrowid, person))
     await asyncio.to_thread(archive.sync, DB, sequence=cursor.lastrowid)
     return {"id": cursor.lastrowid}
 
@@ -507,12 +648,15 @@ async def ensure_off(node, uid):
 
 
 async def execute(plan, outputs, rid):
-    global progress
+    global progress, windows
     result = "Completed"
     offset = 0
     loop = asyncio.get_running_loop()
     try:
         for index, step in enumerate(plan.steps, 1):
+            if windows:
+                windows.advance(loop.time(), final=True)
+                windows = None
             progress.update(step=index, phase="Switching", deadline=None, position=offset)
             notify_clock()
             record("portal", "Step", str(index), f"{step.seconds} s")
@@ -522,6 +666,8 @@ async def execute(plan, outputs, rid):
             matched = None
             offset += step.seconds
             while True:
+                if windows:
+                    windows.advance(loop.time())
                 if active is not None:
                     for key, (node, uid) in outputs.items():
                         expected = "ON" if key in active else "OFF"
@@ -563,7 +709,15 @@ async def execute(plan, outputs, rid):
                                 await node.command(uid, target)
                     active = desired
                     if deadline is None:
-                        deadline = loop.time() + step.seconds
+                        start = loop.time()
+                        deadline = start + step.seconds
+                        channels = [
+                            (n.name, uid, ch["name"], ch["unit"])
+                            for n in nodes.values()
+                            for uid, ch in n.channels.items()
+                            if ch["kind"] == "Sensor"
+                        ]
+                        windows = Windows(start, deadline, step.interval or 1, channels, save_mean)
                         progress.update(phase="Holding", deadline=deadline, position=offset)
                         notify_clock()
                     continue
@@ -577,6 +731,13 @@ async def execute(plan, outputs, rid):
         result = "Aborted"
         log.exception("Experiment aborted")
     finally:
+        pending, windows = windows, None
+        if pending:
+            try:
+                pending.advance(loop.time(), final=True)
+            except Exception:
+                log.exception("Final average could not be saved")
+                result = "Aborted · average unavailable"
         progress.update(phase="Stopping", deadline=None, position=live_progress()["position"])
         notify_clock()
         confirmed = await asyncio.gather(*(ensure_off(*pair) for pair in outputs.values()))
@@ -592,9 +753,20 @@ async def execute(plan, outputs, rid):
 @app.post("/experiments/{eid}/run")
 async def run_experiment(eid: int, confirmation: BenchConfirmation):
     global sequence, progress
-    if not confirmation.unloaded or progress or any(n.pending for n in nodes.values()):
+    if restoring or not confirmation.unloaded or progress or any(n.pending for n in nodes.values()):
         raise HTTPException(409, "Confirm an unloaded, idle bench")
-    row = db.execute("SELECT plan FROM experiments WHERE id=?", (eid,)).fetchone()
+    owner = confirmation.person
+    work.person(db, owner)
+    if owner or confirmation.study is not None:
+        if not db.execute(
+            "SELECT 1 FROM studies WHERE id=? AND person=? AND sequence=?",
+            (confirmation.study, owner, eid),
+        ).fetchone():
+            raise HTTPException(409, "Choose a saved experiment for this sequence")
+    row = db.execute(
+        "SELECT plan FROM experiments JOIN library ON sequence=id WHERE id=? AND person=?",
+        (eid, owner),
+    ).fetchone()
     if not row:
         raise HTTPException(404, "Experiment missing")
     plan = SequencePlan.model_validate_json(row["plan"])
@@ -611,11 +783,13 @@ async def run_experiment(eid: int, confirmation: BenchConfirmation):
         if step.condition:
             step.condition.evaluate()
     outputs = {key: available[key] for key in plan.outputs}
-    rid = begin_run(confirmation.name.strip() or plan.name, eid)
+    rid = begin_run(confirmation.name.strip() or plan.name, eid, owner, confirmation.study)
     record("portal", "Experiment", plan.name, f"Version {eid}")
     progress = dict(
         id=rid,
         experiment=eid,
+        person=owner,
+        study=confirmation.study,
         step=0,
         total=len(plan.steps),
         phase="Starting",

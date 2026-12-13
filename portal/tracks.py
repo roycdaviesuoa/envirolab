@@ -48,14 +48,15 @@ def history(path, run, end_time, stale):
             boundary = start.isoformat(timespec="milliseconds")
             rows = db.execute(
                 """
-                WITH prior AS (
-                    SELECT max(id) AS id FROM events
+                WITH local AS (SELECT * FROM events WHERE run IS NULL OR run NOT IN
+                    (SELECT run FROM ownership WHERE imported=1 OR person!=0)), prior AS (
+                    SELECT max(id) AS id FROM local
                     WHERE time < ? AND (kind IN ('Relay','Input','Sensor')
                       OR (kind='Gap' AND (channel='Device' OR node='portal')))
                     GROUP BY node,kind,channel
                 )
                 SELECT * FROM events WHERE id IN (SELECT id FROM prior)
-                UNION ALL SELECT * FROM events WHERE time >= ? ORDER BY id
+                UNION ALL SELECT * FROM local WHERE time >= ? ORDER BY id
                 """,
                 (boundary, boundary),
             )
@@ -63,12 +64,18 @@ def history(path, run, end_time, stale):
         tracks = {}
         gaps = []
 
-        def add(key, t, value):
+        def add(key, t, value, window=None):
             channel = tracks[key]
             points = channel["points"]
             if channel["kind"] == "Sensor":
-                if points and points[-1][1] is not None and t - points[-1][0] > stale:
+                if (
+                    points
+                    and points[-1][1] is not None
+                    and t - points[-1][0] > stale + (window or 0)
+                ):
                     points.append([points[-1][0] + stale, None])
+                if window is not None:
+                    channel["averaged"] = True
                 if value is not None:
                     value = float(value)
             if t < 0:
@@ -98,8 +105,8 @@ def history(path, run, end_time, stale):
                 # Legacy snapshots stored names without entity types.
                 previous = db.execute(
                     """SELECT kind FROM events WHERE node=? AND channel=?
-                    AND kind IN ('Relay','Input','Sensor') AND id<=? ORDER BY id DESC LIMIT 1""",
-                    (node, name, row["id"]),
+                    AND kind IN ('Relay','Input','Sensor') AND run=? ORDER BY abs(id-?) LIMIT 1""",
+                    (node, name, run, row["id"]),
                 ).fetchone()
                 kind = (
                     previous[0] if previous else ("Relay" if value in ("ON", "OFF") else "Sensor")
@@ -109,11 +116,16 @@ def history(path, run, end_time, stale):
             tracks.setdefault(
                 key, dict(node=node, name=name, kind=kind, unit=row["unit"], points=[])
             )
-            add(key, t, None if value == "Unknown" else value)
+            add(key, t, None if value == "Unknown" else value, row["window_s"])
         for track in tracks.values():
             if track["kind"] == "Sensor":
                 points = track["points"]
-                if points and points[-1][1] is not None and length - points[-1][0] > stale:
+                if (
+                    not track.get("averaged")
+                    and points
+                    and points[-1][1] is not None
+                    and length - points[-1][0] > stale
+                ):
                     points.append([points[-1][0] + stale, None])
                 track["points"] = compact(points, length / 1500)
     return dict(

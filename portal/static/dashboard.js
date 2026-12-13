@@ -26,6 +26,80 @@ function warn(message) {
   $('warning').textContent = message;
   $('warning').hidden = !message
 }
+const session = sessionStorage.getItem('person')
+const person = Number(session)
+const loggedIn = session!==null && Number.isInteger(person)
+if (!loggedIn) location.replace('/login')
+let studies=[], studyId=null, backingUp=false
+function exitWorkspace() {
+  sessionStorage.removeItem('person')
+  location.replace('/login')
+}
+window.addEventListener('pageshow',()=>{
+  if(sessionStorage.getItem('person')!==session) exitWorkspace()
+})
+window.addEventListener('storage',e=>{
+  if (e.key==='logout' && e.newValue?.startsWith(session+'/')) exitWorkspace()
+})
+$('logout').onclick=()=>{
+  if (unsaved() && !confirm('Leave without saving your draft?')) return
+  localStorage.setItem('logout',session+'/'+Date.now())
+  exitWorkspace()
+}
+function unsaved(){
+  return editing && dirty && ($('title').value.trim() || imported || loaded) ||
+    experimenting && !$('studyForm').hidden && ($('studyName').value.trim() || $('description').value.trim())
+}
+$('backup').onclick=async()=>{
+  if (unsaved()) return warn('Save your draft before backing up.')
+  const filename=($('who').textContent.replace(/[^a-z0-9_-]+/gi,'-')||'work')+'-'+
+    new Date().toISOString().slice(0,10)+'.envirolab'
+  backingUp=true
+  lock()
+  try {
+    const handle=window.showSaveFilePicker && await showSaveFilePicker({suggestedName:filename})
+    const res=await fetch('/backup?person='+person)
+    if(!res.ok) throw Error('Finish the run before backing up.')
+    if(handle) {
+      await res.body.pipeTo(await handle.createWritable())
+      $('backupNote').textContent='Backup saved'
+    } else {
+      const a=document.createElement('a')
+      a.href=URL.createObjectURL(await res.blob())
+      a.download=filename
+      a.click()
+      setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+      $('backupNote').textContent='Check your downloads'
+    }
+  } catch(e) {
+    if(e.name!=='AbortError') warn('Backup failed. '+e.message)
+  } finally {
+    backingUp=false
+    lock()
+  }
+}
+function chooseStudy(id, sequence='') {
+  const study=studies.find(s=>s.id==id)
+  studyId=study?.id ?? null
+  $('studyPicker').value=studyId || ''
+  $('studyForm').hidden=!!study || !person && !id
+  $('studyNote').textContent=study?.description || ''
+  $('studyName').value=''
+  $('description').value=''
+  $('filter').value=''
+  pages=[]
+  load(study?.sequence || sequence)
+  if(study) $('runName').placeholder=study.name
+}
+$('studyPicker').onchange=e=>{chooseStudy(e.target.value);refresh()}
+$('newStudy').onclick=()=>{chooseStudy('new',loaded);$('studyName').focus();refresh()}
+$('storeStudy').onclick=async()=>{
+  const name=$('studyName').value.trim()
+  if (!name || !loaded) return warn('Enter an experiment name and choose a saved sequence.')
+  const result=await post('/studies?person='+person,{name,description:$('description').value,sequence:Number(loaded)})
+  if(result) {await refresh();chooseStudy(result.id);await refresh()}
+}
+
 const editing = location.pathname === '/sequences'
 const experimenting = location.pathname === '/experiments'
 if (editing || experimenting) {
@@ -66,6 +140,7 @@ let sensors = [],
 planned.el.querySelector('.hint').textContent = experimenting ? 'Read-only sequence. The cursor follows confirmed holds and pauses during switching.' :
   'Click a relay block to toggle it. Drag a divider to adjust timing. Click the ruler to move the cursor or split a step.'
 
+const sampleFormat='envirolab-experiment-v3'
 const ruleFormat = 'envirolab-experiment-v2'
 let readings = new Map(), supported = false
 const sensorLabel = s => s.node + ' / ' + s.name
@@ -96,12 +171,15 @@ function ruleControls(r, i) {
 }
 
 function showRules() {
-  set('rules',steps.map(({condition:r},i) => {
-    if (!r) return ''
+  const same = steps.every(s=>(s.interval||1)===(steps[0].interval||1))
+  const summary=same && steps.length ? '<p>Average every '+duration(steps[0].interval||1)+' throughout</p>' : ''
+  set('rules',summary+steps.map(({condition:r},i) => {
+    const cadence='Step '+(i+1)+(same?'':' · Average every '+duration(steps[i].interval||1))
+    if (!r) return same ? '' : '<p>'+cadence+'</p>'
     const sensor = sensors.find(s => matchesSensor(s,r))
     const action = r.mode==='while' ? 'Checked relays on while' : 'End step when'
     const reading = ruleReady(r) ? readings.get(r.sensor)+' '+r.unit : 'Reading unavailable'
-    return `<p>Step ${i+1} · ${action} ${esc(sensor ? sensorLabel(sensor) : r.sensor)}
+    return `<p>${cadence} · ${action} ${esc(sensor ? sensorLabel(sensor) : r.sensor)}
       ${r.operator} ${r.limit} ${esc(r.unit)} · ${esc(reading)}</p>`
   }).join(''))
 }
@@ -298,7 +376,7 @@ $('download').onclick = () => {
   const plan = catalog.find(c => c.id == loaded)
   if (!plan || dirty) return
   const file = {
-    format: plan.steps.some(s=>s.condition) ? ruleFormat : fileFormat,
+    format: plan.steps.some(s=>s.interval) ? sampleFormat : plan.steps.some(s=>s.condition) ? ruleFormat : fileFormat,
     name: plan.name,
     outputs: plan.outputs,
     steps: plan.steps
@@ -321,13 +399,14 @@ $('file').onchange = async e => {
     if (file.size > 1000000) throw Error('File exceeds 1 MB.')
     const plan = JSON.parse(await file.text())
     const keys = plan.outputs
-    if (![fileFormat,ruleFormat].includes(plan.format) || typeof plan.name !== 'string' || !plan.name.trim() || plan.name
+    if (![fileFormat,ruleFormat,sampleFormat].includes(plan.format) || typeof plan.name !== 'string' || !plan.name.trim() || plan.name
       .length > 80 ||
       !Array.isArray(keys) || !keys.length || keys.length > 32 || new Set(keys).size !== keys.length ||
       !keys.every(k => typeof k === 'string' && k.length < 200) ||
       !Array.isArray(plan.steps) || !plan.steps.length || plan.steps.length > 100 ||
-      plan.steps.some(s => Object.keys(s).some(k=>!['condition','seconds','on'].includes(k)) ||
-        (s.condition !== undefined && (plan.format !== ruleFormat || !validRule(s.condition))) ||
+      plan.steps.some(s => Object.keys(s).some(k=>!['interval','condition','seconds','on'].includes(k)) ||
+        (s.interval !== undefined && (plan.format!==sampleFormat || !Number.isInteger(s.interval) || s.interval<1 || s.interval>86400)) ||
+        (s.condition !== undefined && (plan.format === fileFormat || !validRule(s.condition))) ||
         !Number.isInteger(s.seconds) || s.seconds < 1 || !Array.isArray(s.on) ||
         !s.on.every(k => keys.includes(k)) || new Set(s.on).size !== s.on.length) ||
       plan.steps.reduce((a, b) => a + b.seconds, 0) > 86400) throw Error('Invalid Envirolab sequence.')
@@ -336,7 +415,7 @@ $('file').onchange = async e => {
     const match = catalog.find(c => c.name === plan.name && JSON.stringify(c.outputs) === JSON.stringify(
         keys) &&
       c.steps.length === plan.steps.length && c.steps.every((s, i) => s.seconds === plan.steps[i]
-        .seconds && JSON.stringify(s.on) === JSON.stringify(plan.steps[i].on) &&
+        .seconds && (s.interval||1)===(plan.steps[i].interval||1) && JSON.stringify(s.on) === JSON.stringify(plan.steps[i].on) &&
         JSON.stringify(s.condition) === JSON.stringify(plan.steps[i].condition)))
     if (match) {
       load(match.id);
@@ -366,6 +445,7 @@ function draw() {
   $('steps').innerHTML = steps.map((s, i) => `<div class="step" data-i="${i}"><b>${i+1}</b>
  <label><input aria-label="Step ${i+1} ${planned.unit===60?"minutes":"seconds"}" type="number" min="${1/planned.unit}" max="${86400/planned.unit}" step="any" value="${scaled(s.seconds)}"> ${planned.unit===60?"min":"sec"}</label>
  <div class="checks">${selection.map(k=>`<label><input type="checkbox" value="${esc(k)}" ${s.on.includes(k)?'checked':''}>${esc(label(k))}</label>`).join('')}</div>
+ <label>Average every <select aria-label="Step ${i+1} averaging interval" data-interval>${[...new Set([1,5,10,15,30,60,120,300,600,s.interval||1])].sort((a,b)=>a-b).map(v=>`<option value="${v}" ${v===(s.interval||1)?'selected':''}>${v%60?v+' s':v/60+' min'}</option>`).join('')}</select></label>
  <div class="rule">${ruleControls(s.condition,i)}</div>
  <button aria-label="Remove step ${i+1}" ${steps.length===1?'disabled':''}>×</button></div>`).join('')
   preview()
@@ -381,6 +461,7 @@ function load(id) {
     $('runName').value = ''
     $('runName').placeholder = plan?.name || 'Defaults to sequence name'
     $('runPreview').hidden = !plan
+    if(!plan) $('planInfo').textContent='Choose a sequence to preview its timing.'
     if (plan) {
       $('planInfo').textContent = plan.steps.length + ' steps · ' + duration(plan.steps.reduce((sum,s)=>sum+s.seconds,0)) + ' programmed · Switching adds time.'
     }
@@ -406,9 +487,16 @@ function lock() {
   const pendingLength = Math.round(Number($('length').value) * planned.unit) !== totalSeconds()
   $('useSequence').href = loaded && !dirty && !pendingLength ? '/experiments?sequence=' + loaded : '/experiments'
   $('runName').disabled = running
-  $('selectedPlan').disabled = running
+  $('selectedPlan').disabled = running || !!studyId
+  if(running) $('backupNote').textContent=''
+  $('backup').disabled = running || backingUp || !loggedIn
+  $('logout').disabled = running || backingUp
+  $('newStudy').disabled = $('studyPicker').disabled = running
+  $('storeStudy').hidden = $('studyForm').hidden
+  $('storeStudy').disabled = !loaded || running
+  $('play').hidden = $('runLabel').hidden = !$('studyForm').hidden
   if (experimenting) showRules()
-  $('play').disabled = !steps.every(s=>ruleReady(s.condition)) || !experimenting || running || !loaded || !selection.every(k => outputs[k]?.off)
+  $('play').disabled = backingUp || (person && !studyId) || !$('studyForm').hidden || !steps.every(s=>ruleReady(s.condition)) || !experimenting || running || !loaded || !selection.every(k => outputs[k]?.off)
   $('save').disabled = steps.some(s=>s.condition && (!supported || !validRule(s.condition) ||
     s.condition.mode==='while' && !s.on.length)) || !editing || pendingLength || !dirty || !selection.length
   $('draft').disabled = running
@@ -420,6 +508,8 @@ function lock() {
 }
 
 function editor(data) {
+  $('who').textContent = data.person
+  studies = data.studies
   catalog = data.sequences
   const last = running
   running = !!data.progress
@@ -455,9 +545,12 @@ function editor(data) {
   if (experimenting) {
     set('selectedPlan', '<option value="" disabled>Choose a sequence</option>' + catalog.map(c =>
       `<option value="${c.id}">#${c.id} · ${esc(c.name)}</option>`).join(''))
+    set('studyPicker','<option value="">'+(person?'New experiment':'Quick run')+'</option>'+studies.map(s=>
+      `<option value="${s.id}">${esc(s.name)} · #${s.id}</option>`).join(''))
+    $('studyPicker').value=studyId || ''
     const requested = new URLSearchParams(location.search).get('sequence')
-    if (p && loaded != p.experiment) load(p.experiment)
-    else if (!ready && requested && catalog.some(c=>c.id==requested)) load(requested)
+    if (p && p.person===person && (loaded != p.experiment || studyId!==p.study)) chooseStudy(p.study,p.experiment)
+    else if (!ready) chooseStudy(requested ? null : studies[0]?.id,requested)
     $('selectedPlan').value = loaded
     ready = true
   }
@@ -516,6 +609,12 @@ $('steps').onchange = e => {
 $('steps').oninput = e => {
   const el = e.target.closest('.step'),
     s = steps[el.dataset.i]
+  if(e.target.hasAttribute('data-interval')) {
+    s.interval=Number(e.target.value)
+    mark()
+    lock()
+    return
+  }
   const field = e.target.dataset.field
   if (field) {
     const value = e.target.value
@@ -549,7 +648,7 @@ $('save').onclick = async () => {
     warn('Enter a sequence name and 1–100 steps of whole seconds, up to 24 hours total.');
     return
   }
-  const result = await post('/sequences', {
+  const result = await post('/sequences?person='+person, {
     name,
     outputs: selection,
     steps
@@ -563,10 +662,13 @@ $('save').onclick = async () => {
 $('play').onclick = async () => {
   if (!experimenting || !loaded || running || $('play').disabled) return
   const result = await post('/sequences/' + loaded + '/runs', {
-    name: $('runName').value.trim(),
+    person,study:studyId,
+    name: $('runName').value.trim() || studies.find(s=>s.id===studyId)?.name || '',
     unloaded: $('play').value === 'unloaded'
   })
   if (result) {
+    const option = new Option('Run #'+result.id,result.id)
+    if (![...$('filter').options].some(o=>o.value==result.id)) $('filter').add(option)
     $('filter').value = result.id
     pages = []
     refresh()
@@ -653,11 +755,13 @@ async function refresh() {
     query = $('filter').value ? '?run=' + $('filter').value : ''
   try {
     const cursor = pages.length ? (query ? '&' : '?') + 'before=' + pages.at(-1) : ''
-    const r = await fetch('/status' + query + cursor, {
+    const r = await fetch('/status' + query + cursor + ((query||cursor)?'&':'?')+'person='+person, {
         signal: AbortSignal.timeout(3500)
       }),
       data = await r.json()
     if (id !== seq) return
+    if (r.status===404) {if (query) {$('filter').value='';pages=[];return} return exitWorkspace()}
+    if(!r.ok) throw Error()
     editor(data)
     monitor(data.endurance)
     const {
@@ -676,15 +780,26 @@ async function refresh() {
     }
     if (dashboard) renderDevices(nodes)
     if (editing || !$('past').open) return
+    $('past').querySelector('summary').textContent=person ? 'Run history' : 'Recent activity and run history'
+    const listed=studyId ? runs.filter(r=>r.study===studyId) : runs
     const selected = $('filter').value
-    set('filter', '<option value="">All events</option>' + runs.map(r =>
+    const scoped=!!(person || studyId)
+    $('history').hidden=scoped && !listed.length
+    $('emptyRuns').hidden=!$('history').hidden
+    if($('history').hidden) return
+    set('filter', (scoped?'':'<option value="">All events</option>') + listed.map(r =>
       `<option value="${r.id}">#${r.id} · ${time(r.start)} · ${esc(r.name)}</option>`).join(''))
+    if(scoped && !listed.some(r=>r.id==selected)){
+      $('filter').value=listed[0].id
+      pages=[]
+      return refresh()
+    }
     $('filter').value = selected
     $('csv').href = '/events.csv' + query
     const run = runs.find(r => r.id == selected)
     $('reuse').hidden = !experimenting || !run?.sequence_id || running
     $('reuse').onclick = () => {
-      load(run.sequence_id);
+      chooseStudy(run.study,run.sequence_id);
       $('experiment').scrollIntoView()
     }
     showHistory(run)
@@ -695,7 +810,7 @@ async function refresh() {
     $('newer').disabled = !pages.length
     $('page').textContent = 'Page ' + (pages.length + 1)
     set('events', events.map(e =>
-      `<tr class="${e.kind==='Gap'?'gap':e.kind==='Resume'?'resume':''}"><td title="${e.time}">${time(e.time)}.${e.time.slice(20,23)}${elapsed(e)}</td><td>${esc(e.node)}</td><td>${esc(e.kind)}</td><td>${esc(e.channel)}</td><td><strong>${esc(e.value)} ${esc(e.unit)}</strong></td></tr>`
+      `<tr class="${e.kind==='Gap'?'gap':e.kind==='Resume'?'resume':''}"><td title="${esc(e.time)}">${time(e.time)}.${e.time.slice(20,23)}${elapsed(e)}</td><td>${esc(e.node)}</td><td>${esc(e.kind)}</td><td>${esc(e.channel)}</td><td><strong>${esc(e.value)} ${esc(e.unit)}</strong>${e.samples==null?'':'<br>Mean · '+e.samples+' readings / '+e.window_s+' s · '+esc(e.quality)}</td></tr>`
       ).join('') || '<tr><td colspan="5">No events recorded</td></tr>')
   } catch (e) {
     if (id === seq) {
@@ -710,6 +825,7 @@ async function refresh() {
 }
 async function post(url, body) {
   if (busy) return
+  $('backupNote').textContent=''
   busy = true;
   warn('');
   document.querySelectorAll('button:not(:disabled)').forEach(b => {
@@ -771,4 +887,4 @@ async function poll() {
   await refresh();
   setTimeout(poll, 1000)
 }
-poll()
+if(loggedIn) poll()

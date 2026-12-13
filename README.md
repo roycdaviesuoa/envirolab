@@ -83,15 +83,29 @@ The example pins, address and polarity are illustrative. Check the board pinout,
 .venv/bin/esphome upload esphome/envirolab-01.yaml --device /dev/ttyACM0
 ```
 
+## Shared student bench
+
+Open [Login](http://127.0.0.1:8765/login) and choose a name. [Admin](http://127.0.0.1:8765/admin) can add, rename, remove or restore people. Removal hides the name and preserves the data. Names separate work by convention. Anyone at this computer can choose any profile. **Shared bench** contains the original sequences and runs and supports quick runs.
+
+Saved work lives on this computer. After the last run, save any drafts and select **Back up my work…**. Choose a USB drive or a folder outside the application. Browsers without a save picker use Downloads. Check the file before selecting **Log out** and removing the drive.
+
+Use **Restore backup…** on Login to open an `.envirolab` file. It contains the profile, sequence versions, experiment descriptions and finished runs with timestamped events. Restore checks the file and adds missing records without starting a run. Repeated restores skip existing items. Distinct profiles with matching names get separate entries. Restore a removed profile through Admin first.
+
 ## Sequences and experiments
 
-A **sequence** is a reusable timing plan. Each **run** records one execution, the saved sequence version, start and end times, commands, device reports, sensor readings and outages.
+A **sequence** is a reusable timing plan. A named **experiment** pairs a description with one saved sequence version. Each **run** records one execution, the saved sequence version, start and end times, commands, device reports, sensor readings and outages.
 
 1. In **Sequences**, choose **New sequence**, enter a name and choose **Minutes** (default) or **Seconds**. New drafts in minutes start with two one-minute steps. Switching units preserves timing. Enter a **Run length** and select **Apply length** to resize all holds proportionally. The editor rounds to whole seconds and reserves at least one second per step. Up to 100 holds may total 24 hours. Switching delays add to elapsed time.
 2. Click a relay block to toggle it. Drag a divider to adjust neighbouring steps or move the cursor on the ruler and choose **Split step**. Use **Step settings** for exact durations. Sensor rows are read-only. Editing never sends relay commands.
 3. Select **Save sequence** to store a version. **Download JSON** exports the sequence without credentials or measurements. Use **Open file** to reload it. Matching plans reuse a local version. Save new or edited plans before running. Missing original relays prevent execution.
-4. In **Experiments**, choose a saved sequence and enter an optional run name. Check the read-only preview. With all loads physically disconnected and participating outputs reporting OFF, select **Start unloaded run**. This starts the run immediately. The playhead pauses during switching and follows confirmed holds. The server requests OFF before ON at each transition and requests OFF on completion or Stop. Closing the page leaves the sequence running. Verify outputs independently after an interruption.
-5. Use **Recorded timeline** to select a run, inspect reports at the cursor, choose **Use for new run** or **Export CSV**. The unfiltered chart shows the last 15 minutes. The event table and CSV cover the full selection. Recording starts and ends automatically with each sequence run.
+4. In **Experiments**, select **New experiment**, enter a name and description, choose a saved sequence and select **Save experiment**. For repeat runs, select the existing experiment. Enter an optional run name. Check the read-only preview. With all loads physically disconnected and participating outputs reporting OFF, select **Start unloaded run**. This starts the run immediately. The playhead pauses during switching and follows confirmed holds. The server requests OFF before ON at each transition and requests OFF on completion or Stop. Closing the page leaves the sequence running. Verify outputs independently after an interruption.
+5. Use **Recorded timeline** to select a run, inspect reports at the cursor, choose **Use for new run** or **Export CSV**. The Shared bench overview shows the last 15 minutes of shared activity. The event table and CSV cover the full selection. Recording starts and ends automatically with each sequence run.
+
+### Recording intervals
+
+In **Step settings**, set **Average every** separately for each hold. One second is the default. For a one-minute interval, the portal stores one arithmetic mean of the numeric reports received during that minute. Individual readings inside the interval stay in memory only. Relay and binary changes keep their own timestamps. Conditions use live values.
+
+Windows start when switching completes. A step ending early or Stop closes the current window. CSV fields include the number of valid readings (`samples`), duration (`window_s`) and `quality`. Partial means a short window. Missing flags invalid or fewer than expected reports at one per second. Empty windows show Unknown. A crash can lose the unfinished interval. Averages are timestamped when saved.
 
 ### Numeric sensor conditions
 
@@ -100,7 +114,7 @@ In **Step settings**, change **Timed** to one of two actions. Select a numeric s
 - **Relays on while** applies to all checked relays in the step. They follow the condition until the step ends. The preview marks these blocks **IF**. There is no deadband, so noisy readings near the limit can cause repeated switching.
 - **End step when** advances as soon as the condition is true, including at entry. Otherwise the step runs for its configured duration and advances. The preview shows the maximum planned hold. The recorded timeline shows actual timing.
 
-The portal checks the latest reading roughly every 200 ms between commands. Configure one report per second. Missing readings, a unit mismatch or readings over three seconds old block startup. During the affected step they abort the run and trigger OFF requests. Review condition changes and advances in the event table or CSV. Conditional sequences use version 2 JSON. Timed sequences retain version 1.
+The portal checks the latest reading roughly every 200 ms between commands. Configure one report per second. Missing readings, a unit mismatch or readings over three seconds old block startup. During the affected step they abort the run and trigger OFF requests. Review condition changes and advances in the event table or CSV. Sequences with explicit intervals use version 3 JSON. Earlier files still load with one-second averaging.
 
 ## Local files
 
@@ -115,7 +129,7 @@ data/
     readings.csv
 ```
 
-The portal writes metadata and a copy of the sequence at the start. While the run is active, events go to SQLite. On completion, Stop or recovery after an interruption, the portal updates the metadata and writes the CSV in chronological order. Each row includes UTC `time` and Auckland `time_local` with milliseconds and offset. These are portal receipt times. The browser CSV download uses the same fields in newest-first order.
+The portal writes metadata and a copy of the sequence at the start. While the run is active, events go to SQLite. On completion, Stop or recovery after an interruption, the portal updates the metadata and writes the CSV in chronological order. Each row includes UTC `time` and Auckland `time_local` with milliseconds and offset. Raw events use portal receipt times. The browser CSV download uses the same fields in newest-first order.
 
 The files are generated copies. Use **Open file** to import an edited sequence. Missing files are rebuilt from SQLite at startup. Git ignores the entire `data/` directory.
 

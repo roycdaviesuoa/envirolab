@@ -101,6 +101,10 @@ async def main():
                     await dialog.accept()
 
                 page.on("dialog", on_dialog)
+                await page.goto(origin + "/login")
+                await page.select_option("#picker", "0")
+                await page.click("#enter button")
+                await page.wait_for_url(origin + "/")
                 await page.goto(origin + "/sequences")
                 await page.wait_for_function(
                     "document.querySelectorAll('.checks input').length===4"
@@ -270,6 +274,58 @@ async def main():
                 assert not errors, errors
                 assert not dialogs, dialogs
                 print("Passed Stop, disconnect, disabled controls, reconnect, gap and CSV checks")
+                await page.click("#logout")
+                await page.click("#switchPage")
+                for name in ["Ana", "Ben"]:
+                    await page.fill("#personName", name)
+                    await page.click("#addPerson button")
+                    await page.wait_for_selector("#roster b:text('" + name + "')")
+                await page.click("#switchPage")
+                await page.select_option("#picker", label="Ana")
+                await page.click("#enter button")
+                await page.click('a[href="/sequences"]')
+                await page.wait_for_selector("#steps .step")
+                assert await page.locator("#library option").count() == 1
+                await page.fill("#title", "Student sequence")
+                await page.select_option("#scale", "1")
+                await page.fill("#length", "4")
+                await page.click("#resize")
+                await page.select_option('[aria-label="Step 1 averaging interval"]', "10")
+                await page.click("#save")
+                await page.wait_for_selector("#download:enabled")
+                await page.click("#useSequence")
+                await page.fill("#studyName", "Cooling")
+                await page.fill("#description", "Measure temperature")
+                await page.click("#storeStudy")
+                await page.wait_for_selector("#play:enabled")
+                await page.click("#play")
+                await page.wait_for_selector("#notice button")
+                await page.wait_for_selector("#notice button", state="hidden")
+                await page.wait_for_selector("#events :text('Partial')")
+                await page.evaluate("window.showSaveFilePicker=undefined")
+                async with page.expect_download() as export:
+                    await page.click("#backup")
+                copy = Path(tmp) / "saved.envirolab"
+                await (await export.value).save_as(copy)
+                await page.click("#logout")
+                await page.select_option("#picker", label="Ben")
+                await page.click("#enter button")
+                await page.click('a[href="/experiments"]')
+                await page.wait_for_selector("#studyForm")
+                assert await page.locator("#selectedPlan option").count() == 1
+                assert not await page.is_visible("#history")
+                await page.click("#logout")
+                await page.set_input_files("#backupFile", copy)
+                await page.wait_for_selector("#message:text('0 items added')")
+                await page.click("#enter button")
+                await page.click('a[href="/experiments"]')
+                await page.wait_for_selector("#studyNote:text('Measure temperature')")
+                await page.wait_for_selector("#events :text('Partial')")
+                assert not errors, errors
+                print(
+                    "Passed login, named experiment, averaging, backup, second student and restore",
+                    flush=True,
+                )
                 await browser.close()
         finally:
             if runner:
