@@ -9,6 +9,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 
 import aioesphomeapi as esp
 import yaml
@@ -333,6 +334,7 @@ async def status(run: int | None = None, before: int | None = None):
     page = events(db, run, before).fetchmany(101)
     return dict(
         progress=live_progress(),
+        sensor_conditions=True,
         endurance=endurance_status(),
         sequences=[
             dict(id=r["id"], **json.loads(r["plan"]))
@@ -391,7 +393,34 @@ async def stop(rid: int):
     raise HTTPException(409, "Run is not active")
 
 
-class Step(BaseModel):
+class Condition(BaseModel, extra="forbid"):
+    mode: Literal["while", "advance"]
+    sensor: str = Field(min_length=1, max_length=200)
+    unit: str
+    operator: Literal["above", "below"]
+    limit: float = Field(strict=True, allow_inf_nan=False)
+
+    def evaluate(self):
+        name, _, uid = self.sensor.partition("/")
+        node = nodes.get(name)
+        ch = node.channels.get(uid) if node and node.client else None
+        if (
+            not ch
+            or ch["kind"] != "Sensor"
+            or ch["unit"] != self.unit
+            or ch["value"] is None
+            or uid not in node.last_sample
+            or asyncio.get_running_loop().time() - node.last_sample[uid] > STALE_SECONDS
+        ):
+            raise HTTPException(
+                409, f"Fresh sensor reading required for {self.sensor} ({self.unit})"
+            )
+        value = float(ch["value"])
+        return value > self.limit if self.operator == "above" else value < self.limit
+
+
+class Step(BaseModel, extra="forbid"):
+    condition: Condition | None = None
     seconds: int = Field(strict=True, ge=1, le=MAX_SECONDS)
     on: list[str]
 
@@ -443,6 +472,7 @@ def validate_plan(plan):
     if (
         not plan.name.strip()
         or len(set(plan.outputs)) != len(plan.outputs)
+        or any(s.condition and s.condition.mode == "while" and not s.on for s in plan.steps)
         or any(set(s.on) - set(plan.outputs) for s in plan.steps)
         or sum(s.seconds for s in plan.steps) > MAX_SECONDS
     ):
@@ -454,7 +484,9 @@ def validate_plan(plan):
 async def save(plan: SequencePlan):
     validate_plan(plan)
     with db:
-        cursor = db.execute("INSERT INTO experiments(plan) VALUES (?)", (plan.model_dump_json(),))
+        cursor = db.execute(
+            "INSERT INTO experiments(plan) VALUES (?)", (plan.model_dump_json(exclude_none=True),)
+        )
     await asyncio.to_thread(archive.sync, DB, sequence=cursor.lastrowid)
     return {"id": cursor.lastrowid}
 
@@ -484,26 +516,63 @@ async def execute(plan, outputs, rid):
             progress.update(step=index, phase="Switching", deadline=None, position=offset)
             notify_clock()
             record("portal", "Step", str(index), f"{step.seconds} s")
-            # Switch off unselected channels before energising the next group.
-            for target in (False, True):
-                for key, (node, uid) in outputs.items():
-                    if (key in step.on) == target:
-                        await node.command(uid, target)
-            deadline = loop.time() + step.seconds
+            rule = step.condition
+            deadline = None
+            active = None
+            matched = None
             offset += step.seconds
-            progress.update(phase="Holding", deadline=deadline, position=offset)
-            notify_clock()
             while True:
-                for key, (node, uid) in outputs.items():
-                    expected = "ON" if key in step.on else "OFF"
-                    if not node.client or node.channels[uid]["value"] != expected:
-                        raise RuntimeError("Lost device or unexpected output")
-                remaining = deadline - loop.time()
-                if remaining <= 0:
+                if active is not None:
+                    for key, (node, uid) in outputs.items():
+                        expected = "ON" if key in active else "OFF"
+                        if not node.client or node.channels[uid]["value"] != expected:
+                            raise RuntimeError("Lost device or unexpected output")
+                if rule:
+                    current = rule.evaluate()
+                    if current != matched:
+                        matched = current
+                        record(
+                            "portal",
+                            "Condition",
+                            str(index),
+                            f"{rule.sensor} {rule.operator} {rule.limit:g} {rule.unit} · {matched} · {rule.mode}",
+                        )
+                    if rule.mode == "advance" and matched:
+                        record("portal", "Advance", str(index), "Limit met")
+                        break
+                if deadline is not None and loop.time() >= deadline:
+                    if rule and rule.mode == "advance":
+                        record("portal", "Advance", str(index), "Time limit")
                     break
-                await asyncio.sleep(min(0.2, remaining))
+                desired = [] if rule and rule.mode == "while" and not matched else step.on
+                if active != desired:
+                    # Always clear unselected outputs before requesting ON.
+                    for target in (False, True):
+                        for key, (node, uid) in outputs.items():
+                            if (key in desired) == target:
+                                if (
+                                    target
+                                    and rule
+                                    and (
+                                        rule.evaluate() != matched
+                                        or deadline is not None
+                                        and loop.time() >= deadline
+                                    )
+                                ):
+                                    raise HTTPException(409, "Condition changed during switching")
+                                await node.command(uid, target)
+                    active = desired
+                    if deadline is None:
+                        deadline = loop.time() + step.seconds
+                        progress.update(phase="Holding", deadline=deadline, position=offset)
+                        notify_clock()
+                    continue
+                await asyncio.sleep(min(0.2, max(0, deadline - loop.time())))
     except asyncio.CancelledError:
         result = "Stopped"
+    except HTTPException as exc:
+        record("portal", "Warning", "Run", exc.detail)
+        result = "Aborted"
     except Exception:
         result = "Aborted"
         log.exception("Experiment aborted")
@@ -538,6 +607,9 @@ async def run_experiment(eid: int, confirmation: BenchConfirmation):
     }
     if set(plan.outputs) - available.keys():
         raise HTTPException(409, "All selected relays must be online and OFF")
+    for step in plan.steps:
+        if step.condition:
+            step.condition.evaluate()
     outputs = {key: available[key] for key in plan.outputs}
     rid = begin_run(confirmation.name.strip() or plan.name, eid)
     record("portal", "Experiment", plan.name, f"Version {eid}")

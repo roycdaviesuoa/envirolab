@@ -525,19 +525,14 @@ td:first-child {
   .runSetup button { width: 100% }
 }
 
-.unloaded {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 14px;
-  font-size: 14px;
-}
-.unloaded input {
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  accent-color: #087d72;
-  cursor: pointer;
+.step { flex-wrap: wrap }
+.rule { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-width: 100% }
+.rule select { max-width: 100%; padding: 7px; font-size: 14px }
+.rule small, #rules { color: #46656a; text-transform: none; letter-spacing: normal }
+#rules p { margin: 8px 0; overflow-wrap: anywhere }
+.timeline .clip.conditional { background: #dbe7fb; color: #234f80 }
+@media(max-width:800px) {
+  .rule { order: 1; width: 100% }
 }
 
 #health { color: #d3e7e4; font-size: 13px }

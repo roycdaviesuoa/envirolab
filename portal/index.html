@@ -24,29 +24,29 @@
 <fieldset id="draft">
 <input id="title" aria-label="Sequence name" maxlength="80" placeholder="Sequence name">
 <div class="timing">
-  <label>Scale <select id="scale"><option value="1">Seconds</option><option value="60">Minutes</option></select></label>
+  <label>Scale <select id="scale"><option value="1">Seconds</option><option value="60" selected>Minutes</option></select></label>
   <label>Run length <input id="length" type="number" min="1" max="86400" step="any"><span id="lengthUnit">sec</span></label>
   <button type="button" id="resize" disabled>Apply length</button>
 </div>
 <p id="resizeHint">Resizes all steps proportionally, rounded to whole seconds.</p>
 <div id="preview"></div>
-<details id="stepsPanel" open><summary>Step settings</summary><div id="steps"></div></details>
+<details id="stepsPanel" open><summary>Step settings</summary><p class="foot" id="sensorHint" hidden>Connect a numeric sensor to enable sensor rules.</p><div id="steps"></div></details>
 <div class="row"><button id="add">+ Add step</button><strong id="duration"></strong></div>
 </fieldset>
 <p class="foot">Editing and saving only change the sequence. Use <a id="useSequence" href="/experiments">Experiments →</a> to record a run.</p>
 </section>
 <section id="experiment">
   <div class="row"><h2>Experiment setup</h2><span class="badge">Read-only preview</span></div>
-  <label class="unloaded"><input type="checkbox" id="unloaded" autocomplete="off">All relay loads are disconnected</label>
   <div class="runSetup">
     <label>Saved sequence<select id="selectedPlan"><option value="">Choose a sequence</option></select></label>
     <label>Run name<input id="runName" maxlength="80" placeholder="Defaults to sequence name"></label>
-    <button id="play" class="primary" disabled>▶ Start run</button>
+    <button id="play" value="unloaded" class="primary" disabled>▶ Start unloaded run</button>
   </div>
   <div id="live" role="status"></div>
+  <div id="rules"></div>
   <div id="runPreview" hidden></div>
   <p id="planInfo">Choose a saved sequence or <a href="/sequences">create one in Sequences</a>.</p>
-<p class="foot">All listed relays must start OFF. Runs continue if this page closes. The portal requests OFF at the end or on Stop. Loss of connection can leave an output on.</p>
+<p class="foot">Disconnect all loads before starting. All listed relays must start OFF. Runs continue if this page closes. The portal requests OFF at the end or on Stop. Loss of connection can leave an output on.</p>
 </section>
 <details id="past"><summary>Recent activity and run history</summary>
 <section id="history"><div class="row"><div><h2>Recorded timeline</h2><p id="runNote">All events · Newest first</p></div>

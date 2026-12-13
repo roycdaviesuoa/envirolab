@@ -87,11 +87,20 @@ The example pins, address and polarity are illustrative. Check the board pinout,
 
 A **sequence** is a reusable timing plan. Each **run** records one execution, the saved sequence version, start and end times, commands, device reports, sensor readings and outages.
 
-1. In **Sequences**, choose **New sequence**, enter a name and select **Seconds** or **Minutes**. Switching units preserves timing. Enter a **Run length** and select **Apply length** to resize all holds proportionally. The editor rounds to whole seconds and reserves at least one second per step. Up to 100 holds may total 24 hours. Switching delays add to elapsed time.
+1. In **Sequences**, choose **New sequence**, enter a name and choose **Minutes** (default) or **Seconds**. New drafts in minutes start with two one-minute steps. Switching units preserves timing. Enter a **Run length** and select **Apply length** to resize all holds proportionally. The editor rounds to whole seconds and reserves at least one second per step. Up to 100 holds may total 24 hours. Switching delays add to elapsed time.
 2. Click a relay block to toggle it. Drag a divider to adjust neighbouring steps or move the cursor on the ruler and choose **Split step**. Use **Step settings** for exact durations. Sensor rows are read-only. Editing never sends relay commands.
 3. Select **Save sequence** to store a version. **Download JSON** exports the sequence without credentials or measurements. Use **Open file** to reload it. Matching plans reuse a local version. Save new or edited plans before running. Missing original relays prevent execution.
-4. In **Experiments**, choose a saved sequence and enter an optional run name. Check the read-only preview. With all loads physically disconnected and participating outputs reporting OFF, check **All relay loads are disconnected** and select **Start run**. The check lasts until the page reloads. The playhead pauses during switching and follows confirmed holds. The server requests OFF before ON at each transition and requests OFF on completion or Stop. Closing the page leaves the sequence running. Verify outputs independently after an interruption.
+4. In **Experiments**, choose a saved sequence and enter an optional run name. Check the read-only preview. With all loads physically disconnected and participating outputs reporting OFF, select **Start unloaded run**. This starts the run immediately. The playhead pauses during switching and follows confirmed holds. The server requests OFF before ON at each transition and requests OFF on completion or Stop. Closing the page leaves the sequence running. Verify outputs independently after an interruption.
 5. Use **Recorded timeline** to select a run, inspect reports at the cursor, choose **Use for new run** or **Export CSV**. The unfiltered chart shows the last 15 minutes. The event table and CSV cover the full selection. Recording starts and ends automatically with each sequence run.
+
+### Numeric sensor conditions
+
+In **Step settings**, change **Timed** to one of two actions. Select a numeric sensor, **above** or **below**, and a limit in the displayed unit. Equality is false.
+
+- **Relays on while** applies to all checked relays in the step. They follow the condition until the step ends. The preview marks these blocks **IF**. There is no deadband, so noisy readings near the limit can cause repeated switching.
+- **End step when** advances as soon as the condition is true, including at entry. Otherwise the step runs for its configured duration and advances. The preview shows the maximum planned hold. The recorded timeline shows actual timing.
+
+The portal checks the latest reading roughly every 200 ms between commands. Configure one report per second. Missing readings, a unit mismatch or readings over three seconds old block startup. During the affected step they abort the run and trigger OFF requests. Review condition changes and advances in the event table or CSV. Conditional sequences use version 2 JSON. Timed sequences retain version 1.
 
 ## Local files
 

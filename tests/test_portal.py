@@ -208,3 +208,41 @@ class Bench(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await p.status())["runs"][0]["sequence_id"], 1)
         with self.assertRaises(p.HTTPException):
             await p.stop(rid)
+
+    def rule(self, mode="while"):
+        self.plan.steps[0].condition = p.Condition(
+            mode=mode, sensor="test/0-Sensor-2", unit="C", operator="above", limit=20
+        )
+
+    async def test_required_sensor(self):
+        self.rule()
+        await p.save(self.plan)
+        with self.assertRaises(p.HTTPException):
+            await p.run_experiment(1, p.BenchConfirmation(unloaded=True))
+        self.node.report(p.esp.SensorState(key=2, state=21))
+        self.node.channels["0-Sensor-2"]["unit"] = "F"
+        with self.assertRaises(p.HTTPException):
+            await p.run_experiment(1, p.BenchConfirmation(unloaded=True))
+        self.assertFalse((await p.status())["runs"])
+
+    async def test_while_and_stale(self):
+        self.rule()
+        self.node.report(p.esp.SensorState(key=2, state=21))
+        rid = await self.begin()
+        for value, expected in [(20, "OFF"), (19, "OFF"), (21, "ON")]:
+            self.node.report(p.esp.SensorState(key=2, state=value))
+            await asyncio.sleep(0.25)
+            self.assertEqual(self.node.channels["0-Relay-1"]["value"], expected)
+        self.node.last_sample["0-Sensor-2"] -= 4
+        await asyncio.wait_for(p.sequence, 1)
+        self.assertEqual(self.node.channels["0-Relay-1"]["value"], "OFF")
+        self.assertIn("Aborted", "".join(p.export(rid)))
+
+    async def test_early_advance(self):
+        self.rule("advance")
+        self.node.report(p.esp.SensorState(key=2, state=20))
+        rid = await self.begin()
+        self.node.report(p.esp.SensorState(key=2, state=21))
+        await asyncio.wait_for(p.sequence, 1)
+        self.assertIn("Limit met", "".join(p.export(rid)))
+        self.assertEqual(self.node.channels["0-Relay-1"]["value"], "OFF")

@@ -52,7 +52,9 @@ def write_json(path, obj):
 
 
 def portable(plan):
-    return {"format": "envirolab-experiment-v1", **json.loads(plan)}
+    data = json.loads(plan)
+    version = 2 if any(s.get("condition") for s in data["steps"]) else 1
+    return {"format": f"envirolab-experiment-v{version}", **data}
 
 
 def csv_rows(cursor):

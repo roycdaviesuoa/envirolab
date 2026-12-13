@@ -106,7 +106,7 @@ async def main():
                     "document.querySelectorAll('.checks input').length===4"
                 )
                 await page.fill("#title", "Two-node alternating test")
-                await page.select_option("#scale", "60")
+                assert await page.input_value("#scale") == "60"
                 await page.fill("#length", "10")
                 await page.click("#resize")
                 assert await page.locator(".step input[type=number]").first.input_value() == "5"
@@ -146,8 +146,7 @@ async def main():
                 await page.select_option("#library", "1")
                 assert not await page.locator("#play").is_visible()
                 await page.click("#useSequence")
-                assert await page.locator("#play").is_disabled()
-                await page.check("#unloaded")
+                assert not await page.locator("#unloaded").count()
                 await page.wait_for_selector("#play:enabled")
                 assert not await page.locator("#save").is_visible()
                 assert not await page.locator("#runPreview button.clip").count()
@@ -208,6 +207,37 @@ async def main():
                 await page.click("#notice button")
                 await page.wait_for_selector("#notice button", state="hidden")
                 assert next(p.events(p.db, 3))["value"] == "Stopped"
+                await page.goto(origin + "/sequences")
+                await page.select_option("#library", "1")
+                await page.select_option('[aria-label="Step 1 action"]', "while")
+                await page.select_option('[aria-label="Step 1 sensor"]', index=1)
+                await page.fill('[aria-label="Step 1 limit"]', "18")
+                await page.select_option('[aria-label="Step 2 action"]', "advance")
+                await page.select_option('[aria-label="Step 2 comparison"]', "below")
+                await page.fill('[aria-label="Step 2 limit"]', "25")
+                await page.click("#save")
+                await page.wait_for_selector("#download:enabled")
+                async with page.expect_download() as download:
+                    await page.click("#download")
+                await (await download.value).save_as(saved)
+                assert json.loads(saved.read_text())["format"].endswith("v2")
+                await page.click("#new")
+                await page.set_input_files("#file", saved)
+                await page.wait_for_selector("#download:enabled")
+                assert await page.input_value("#library") == "2"
+                await page.click("#useSequence")
+                await page.wait_for_selector("#play:enabled")
+                assert "below 25" in await page.inner_text("#rules")
+                await page.click("#play")
+                await page.wait_for_selector("#notice button")
+                await page.wait_for_selector("#notice button", state="hidden")
+                rows = list(p.events(p.db, 4))
+                assert rows[0]["value"] == "Completed"
+                assert any(r["kind"] == "Advance" and r["value"] == "Limit met" for r in rows)
+                assert [
+                    r["node"] for r in rows if r["kind"] == "Request" and r["value"] == "ON"
+                ] == ["sim-1"]
+                print("Conditional sequence passed", flush=True)
                 await page.goto(origin)
                 await page.wait_for_selector("#devices .connection")
                 assert not await page.locator("#start").count()

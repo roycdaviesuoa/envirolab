@@ -12,12 +12,12 @@ class Timeline {
   constructor(id, editable) {
     this.el = document.getElementById(id)
     this.editable = editable
-    this.unit = 1
+    this.unit = 60
     this.zoom = 1
     this.t = 0
     this.el.className = 'timeline'
     this.el.innerHTML = `<div class="tools"><div><output class="timer"></output></div>
-    <div>${editable?'<button type="button" data-tool="split">Split step</button>':'<select aria-label="Recorded time scale"><option value="1">Seconds</option><option value="60">Minutes</option></select>'}
+    <div>${editable?'<button type="button" data-tool="split">Split step</button>':'<select aria-label="Recorded time scale"><option value="1">Seconds</option><option value="60" selected>Minutes</option></select>'}
     <button type="button" data-tool="out" aria-label="Zoom out">−</button>
     <button type="button" data-tool="fit">Fit</button>
     <button type="button" data-tool="in" aria-label="Zoom in">+</button></div></div>
@@ -85,7 +85,7 @@ class Timeline {
       else row.points.forEach(([start, value], i) => {
         const end = row.points[i + 1]?.[0] ?? length
         if (end <= start) return
-        const on = value === 'ON',
+        const on = value === 'ON' || value === 'IF',
           text = value ?? 'No data',
           width = (end - start) * this.w / length
         const edit = this.editable && row.key
@@ -93,7 +93,7 @@ class Timeline {
         const desc = esc(row.name + ' · ' + timestamp(start, edit ? 0 : 3) + ' – ' + timestamp(end,
           edit ? 0 : 3) + ' · ' + text)
         body +=
-          `<${tag} data-index="${i}" class="clip ${on?'on':''} ${row.kind==='Input'?'binary':''} ${value===null?'unknown':''}"
+          `<${tag} data-index="${i}" class="clip ${on?'on':''} ${value==='IF'?'conditional':''} ${row.kind==='Input'?'binary':''} ${value===null?'unknown':''}"
       ${edit?'type="button" data-lane="'+index+'" data-step="'+i+'" aria-pressed="'+on+'"':''}
       style="left:${100*start/length}%;width:${100*(end-start)/length}%" title="${desc}" aria-label="${desc}">${width>56?text:''}${edit&&width>112?' · '+duration(end-start):''}</${tag}>`
       })
@@ -168,13 +168,10 @@ class Timeline {
     if (tool === 'split' && this.canSplit()) {
       const i = this.data.boundaries.findLastIndex(t => t < this.t),
         left = this.t - this.data.boundaries[i]
-      steps.splice(i, 1, {
-        seconds: left,
-        on: [...steps[i].on]
-      }, {
-        seconds: steps[i].seconds - left,
-        on: [...steps[i].on]
-      })
+      const right = structuredClone(steps[i])
+      right.seconds -= left
+      steps[i].seconds = left
+      steps.splice(i + 1, 0, right)
       mark();
       draw();
       lock()

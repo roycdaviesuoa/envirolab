@@ -66,6 +66,46 @@ let sensors = [],
 planned.el.querySelector('.hint').textContent = experimenting ? 'Read-only sequence. The cursor follows confirmed holds and pauses during switching.' :
   'Click a relay block to toggle it. Drag a divider to adjust timing. Click the ruler to move the cursor or split a step.'
 
+const ruleFormat = 'envirolab-experiment-v2'
+let readings = new Map(), supported = false
+const sensorLabel = s => s.node + ' / ' + s.name
+const matchesSensor = (s, r) => s.kind === 'Sensor' && s.id === r.sensor && s.unit === r.unit
+const ruleReady = r => !r || supported && sensors.some(s => matchesSensor(s, r)) && readings.has(r.sensor)
+const validRule = r => r && ['while','advance'].includes(r.mode) &&
+  ['above','below'].includes(r.operator) && Number.isFinite(r.limit) &&
+  typeof r.sensor === 'string' && !!r.sensor && typeof r.unit === 'string' &&
+  Object.keys(r).length === 5
+
+function ruleControls(r, i) {
+  const available = sensors.filter(s => s.kind === 'Sensor')
+  const disabled = !supported || !available.length
+  const select = (field, title, options) =>
+    `<select data-field="${field}" aria-label="Step ${i+1} ${title}">${options.map(([value,text]) =>
+      `<option value="${esc(value)}" ${value===(r?.[field] ?? '')?'selected':''}
+        ${disabled && field==='mode' && value?'disabled':''}>${esc(text)}</option>`).join('')}</select>`
+  const mode = select('mode','action',[['','Timed'],['while','Relays on while'],['advance','End step when']])
+  if (!r) return mode
+  const choices = available.map(s => [s.id,sensorLabel(s)])
+  if (!available.some(s => matchesSensor(s,r))) {
+    choices.unshift([r.sensor,'Unavailable · '+r.sensor])
+  }
+  return mode + select('sensor','sensor',choices) + select('operator','comparison',[['above','above'],['below','below']]) +
+    `<label><input type="number" step="any" data-field="limit" aria-label="Step ${i+1} limit"
+      placeholder="Limit" value="${r.limit ?? ''}">${esc(r.unit)}</label>` +
+    (r.mode==='while' ? '<small>Checked relays only</small>' : '<small>Duration is the maximum wait</small>')
+}
+
+function showRules() {
+  set('rules',steps.map(({condition:r},i) => {
+    if (!r) return ''
+    const sensor = sensors.find(s => matchesSensor(s,r))
+    const action = r.mode==='while' ? 'Checked relays on while' : 'End step when'
+    const reading = ruleReady(r) ? readings.get(r.sensor)+' '+r.unit : 'Reading unavailable'
+    return `<p>Step ${i+1} · ${action} ${esc(sensor ? sensorLabel(sensor) : r.sensor)}
+      ${r.operator} ${r.limit} ${esc(r.unit)} · ${esc(reading)}</p>`
+  }).join(''))
+}
+
 function scaled(seconds) {
   return Number((seconds / planned.unit).toFixed(4))
 }
@@ -143,7 +183,7 @@ function preview() {
     node: outputs[key]?.node || key.split('/')[0],
     name: outputs[key]?.name || key,
     kind: 'Relay',
-    points: steps.map((s, i) => [boundaries[i], s.on.includes(key) ? 'ON' : 'OFF'])
+    points: steps.map((s, i) => [boundaries[i], s.on.includes(key) ? (s.condition?.mode === 'while' ? 'IF' : 'ON') : 'OFF'])
   }))
   planned.update({
     length,
@@ -258,7 +298,7 @@ $('download').onclick = () => {
   const plan = catalog.find(c => c.id == loaded)
   if (!plan || dirty) return
   const file = {
-    format: fileFormat,
+    format: plan.steps.some(s=>s.condition) ? ruleFormat : fileFormat,
     name: plan.name,
     outputs: plan.outputs,
     steps: plan.steps
@@ -281,12 +321,14 @@ $('file').onchange = async e => {
     if (file.size > 1000000) throw Error('File exceeds 1 MB.')
     const plan = JSON.parse(await file.text())
     const keys = plan.outputs
-    if (plan.format !== fileFormat || typeof plan.name !== 'string' || !plan.name.trim() || plan.name
+    if (![fileFormat,ruleFormat].includes(plan.format) || typeof plan.name !== 'string' || !plan.name.trim() || plan.name
       .length > 80 ||
       !Array.isArray(keys) || !keys.length || keys.length > 32 || new Set(keys).size !== keys.length ||
       !keys.every(k => typeof k === 'string' && k.length < 200) ||
       !Array.isArray(plan.steps) || !plan.steps.length || plan.steps.length > 100 ||
-      plan.steps.some(s => !Number.isInteger(s.seconds) || s.seconds < 1 || !Array.isArray(s.on) ||
+      plan.steps.some(s => Object.keys(s).some(k=>!['condition','seconds','on'].includes(k)) ||
+        (s.condition !== undefined && (plan.format !== ruleFormat || !validRule(s.condition))) ||
+        !Number.isInteger(s.seconds) || s.seconds < 1 || !Array.isArray(s.on) ||
         !s.on.every(k => keys.includes(k)) || new Set(s.on).size !== s.on.length) ||
       plan.steps.reduce((a, b) => a + b.seconds, 0) > 86400) throw Error('Invalid Envirolab sequence.')
     if (running) return
@@ -294,7 +336,8 @@ $('file').onchange = async e => {
     const match = catalog.find(c => c.name === plan.name && JSON.stringify(c.outputs) === JSON.stringify(
         keys) &&
       c.steps.length === plan.steps.length && c.steps.every((s, i) => s.seconds === plan.steps[i]
-        .seconds && JSON.stringify(s.on) === JSON.stringify(plan.steps[i].on)))
+        .seconds && JSON.stringify(s.on) === JSON.stringify(plan.steps[i].on) &&
+        JSON.stringify(s.condition) === JSON.stringify(plan.steps[i].condition)))
     if (match) {
       load(match.id);
       warn('');
@@ -304,10 +347,7 @@ $('file').onchange = async e => {
     $('library').value = '';
     $('title').value = plan.name
     selection = keys;
-    steps = plan.steps.map(s => ({
-      seconds: s.seconds,
-      on: s.on
-    }))
+    steps = plan.steps
     imported = true;
     planned.t = 0;
     planned.zoom = 1;
@@ -322,9 +362,11 @@ $('file').onchange = async e => {
 }
 
 function draw() {
+  $('sensorHint').hidden = sensors.some(s=>s.kind==='Sensor')
   $('steps').innerHTML = steps.map((s, i) => `<div class="step" data-i="${i}"><b>${i+1}</b>
  <label><input aria-label="Step ${i+1} ${planned.unit===60?"minutes":"seconds"}" type="number" min="${1/planned.unit}" max="${86400/planned.unit}" step="any" value="${scaled(s.seconds)}"> ${planned.unit===60?"min":"sec"}</label>
  <div class="checks">${selection.map(k=>`<label><input type="checkbox" value="${esc(k)}" ${s.on.includes(k)?'checked':''}>${esc(label(k))}</label>`).join('')}</div>
+ <div class="rule">${ruleControls(s.condition,i)}</div>
  <button aria-label="Remove step ${i+1}" ${steps.length===1?'disabled':''}>×</button></div>`).join('')
   preview()
 }
@@ -348,10 +390,10 @@ function load(id) {
   $('title').value = plan?.name || ''
   selection = plan?.outputs || Object.keys(outputs)
   steps = plan ? structuredClone(plan.steps) : [{
-    seconds: 2,
+    seconds: planned.unit === 60 ? 60 : 2,
     on: []
   }, {
-    seconds: 2,
+    seconds: planned.unit === 60 ? 60 : 2,
     on: []
   }]
   dirty = !plan
@@ -365,9 +407,10 @@ function lock() {
   $('useSequence').href = loaded && !dirty && !pendingLength ? '/experiments?sequence=' + loaded : '/experiments'
   $('runName').disabled = running
   $('selectedPlan').disabled = running
-  $('unloaded').disabled = running
-  $('play').disabled = !$('unloaded').checked || !experimenting || running || !loaded || !selection.every(k => outputs[k]?.off)
-  $('save').disabled = !editing || pendingLength || !dirty || !selection.length
+  if (experimenting) showRules()
+  $('play').disabled = !steps.every(s=>ruleReady(s.condition)) || !experimenting || running || !loaded || !selection.every(k => outputs[k]?.off)
+  $('save').disabled = steps.some(s=>s.condition && (!supported || !validRule(s.condition) ||
+    s.condition.mode==='while' && !s.on.length)) || !editing || pendingLength || !dirty || !selection.length
   $('draft').disabled = running
   $('library').disabled = running
   $('new').disabled = running
@@ -380,8 +423,14 @@ function editor(data) {
   catalog = data.sequences
   const last = running
   running = !!data.progress
+  supported = data.sensor_conditions
+  readings.clear()
+  for (const n of data.nodes) for (const c of n.channels) {
+    if (n.online && c.kind==='Sensor' && c.value!=null) readings.set(n.name+'/'+c.uid,c.value)
+  }
   const nextSensors = data.nodes.flatMap(n => n.channels.filter(c => ['Input', 'Sensor'].includes(c.kind))
     .map(c => ({
+      id: n.name+'/'+c.uid,
       node: n.label,
       name: c.name,
       kind: c.kind,
@@ -423,6 +472,7 @@ function editor(data) {
   set('runAction', p ?
     `<button class="stop" data-url="/runs/${p.id}/stop">Stop run</button>` :
     '<span class="badge">Unloaded bench only</span>')
+  if (editing && sensorChange) draw()
   if ((editing || experimenting && loaded) && (sensorChange || last && !running)) preview()
   if (!editing) showProgress(p)
   else if (p) $('summary').textContent = 'Run #'+p.id+' active · Editing locked during run'
@@ -445,7 +495,7 @@ $('title').oninput = () => {
 }
 $('add').onclick = () => {
   steps.push({
-    seconds: 2,
+    seconds: planned.unit === 60 ? 60 : 2,
     on: []
   });
   mark();
@@ -461,11 +511,31 @@ $('steps').onclick = e => {
   }
 }
 $('steps').onchange = e => {
-  if (e.target.type === 'number') e.target.value = scaled(steps[e.target.closest('.step').dataset.i].seconds)
+  if (e.target.type === 'number' && !e.target.dataset.field) e.target.value = scaled(steps[e.target.closest('.step').dataset.i].seconds)
 }
 $('steps').oninput = e => {
   const el = e.target.closest('.step'),
     s = steps[el.dataset.i]
+  const field = e.target.dataset.field
+  if (field) {
+    const value = e.target.value
+    if (field === 'mode' && !value) delete s.condition
+    else if (field === 'mode' && !s.condition) {
+      const sensor = sensors.find(s=>s.kind==='Sensor')
+      s.condition = {mode:value,sensor:sensor.id,unit:sensor.unit,operator:'above',limit:null}
+    } else {
+      s.condition[field] = field==='limit' ? (value ? Number(value) : null) : value
+      if (field==='sensor') {
+        s.condition.unit = sensors.find(s=>s.id===value).unit
+        s.condition.limit = null
+      }
+    }
+    if (field!=='limit') el.querySelector('.rule').innerHTML = ruleControls(s.condition,Number(el.dataset.i))
+    mark()
+    preview()
+    lock()
+    return
+  }
   s.seconds = Math.round(Number(el.querySelector('input[type=number]').value) * planned.unit)
   s.on = [...el.querySelectorAll('input:checked')].map(x => x.value)
   mark();
@@ -490,12 +560,11 @@ $('save').onclick = async () => {
     warn('')
   }
 }
-$('unloaded').onchange = lock
 $('play').onclick = async () => {
-  if (!experimenting || !loaded || running || !$('unloaded').checked) return
+  if (!experimenting || !loaded || running || $('play').disabled) return
   const result = await post('/sequences/' + loaded + '/runs', {
     name: $('runName').value.trim(),
-    unloaded: $('unloaded').checked
+    unloaded: $('play').value === 'unloaded'
   })
   if (result) {
     $('filter').value = result.id
